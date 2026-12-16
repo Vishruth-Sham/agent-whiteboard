@@ -1,0 +1,282 @@
+/**
+ * Invocation lifecycle (brief §13): one run at a time, an immutable snapshot,
+ * identity checks after every await, conservative stale rejection and a single
+ * synchronous transaction for the whole contribution. A cancelled, failed or
+ * stale run never touches the board.
+ */
+import { AskResponseSchema, ApiErrorSchema, BoardError, ERROR_COPY, checkProposal, type AskRequest, type ErrorCode, type Status, StatusSchema } from '../../shared/contracts.ts'
+import { create } from '../board/commands.ts'
+import { boundsOf, intersects, pad, union } from '../board/geometry.ts'
+import { AGENT, newId, type Board, type Id, type Rect } from '../board/types.ts'
+import { commit, commitEditing, editingRect, env, fitIds, hooks, previousSource } from '../editor/actions.ts'
+import { getState, notify, setState, subscribe, viewportWorld, type NoticeAction } from '../editor/store.ts'
+import { renderCrop } from '../render/crop.ts'
+import { isFree, layoutProposal } from './layout.ts'
+import { resolveFocus, type Focus } from './focus.ts'
+import { buildRequest } from './snapshot.ts'
+
+type Active = { runId: Id; abort: AbortController; boardId: Id }
+let active: Active | null = null
+let presenceTimers: ReturnType<typeof setTimeout>[] = []
+const completed: Id[] = []
+const CONSENT_KEY = 'wb.liveConsent'
+
+export const isRunning = () => !!active
+
+function clearPresenceTimers(): void {
+  for (const t of presenceTimers) clearTimeout(t)
+  presenceTimers = []
+}
+const current = (runId: Id) => active?.runId === runId && !active.abort.signal.aborted
+
+function finish(runId: Id, phase: 'done' | 'stopped' | 'idle'): void {
+  if (active?.runId !== runId) return
+  active = null
+  setState({ run: { phase, runId: null, focusRects: [] } })
+  if (phase !== 'idle') setTimeout(() => { if (!active && getState().run.phase === phase) setState({ run: { phase: 'idle', runId: null, focusRects: [] } }) }, 1400)
+}
+
+/** Stop the active run. The provider call is aborted and nothing is committed. */
+export function cancelRun(reason = 'user'): void {
+  if (!active) return
+  const { runId, abort } = active
+  abort.abort()
+  clearPresenceTimers()
+  setState({ presence: null, announce: reason === 'user' ? 'Stopped. Your board is unchanged.' : getState().announce })
+  finish(runId, reason === 'user' ? 'stopped' : 'idle')
+}
+hooks.cancelRun = cancelRun
+
+export async function refreshStatus(): Promise<Status | null> {
+  try {
+    const res = await fetch('/api/status', { headers: { Accept: 'application/json' } })
+    const parsed = StatusSchema.safeParse(await res.json())
+    const status = parsed.success ? parsed.data : null
+    setState({ status })
+    return status
+  } catch {
+    setState({ status: null })
+    return null
+  }
+}
+
+function focusInput() {
+  const s = getState()
+  return { selection: s.selection, deliberate: s.selectionDeliberate, viewport: viewportWorld(s), zoom: s.camera.zoom }
+}
+
+/** The exact request an invocation would send right now. Sends nothing. */
+export async function previewRequest(): Promise<{ ok: true; request: AskRequest; focus: Focus } | { ok: false; code: ErrorCode }> {
+  const s = getState()
+  const fr = resolveFocus(s.board, focusInput(), env.measurer)
+  if (!fr.ok) return fr
+  try {
+    const request = await buildRequest({ runId: newId('r'), board: s.board, focus: fr.focus, measurer: env.measurer, renderCrop, startingPoint: s.note, previousSource })
+    return { ok: true, request, focus: fr.focus }
+  } catch (e) {
+    return { ok: false, code: e instanceof BoardError ? e.code : 'CROP_FAILED' }
+  }
+}
+
+/** Free corner near the primary mark where the agent pointer can sit without covering it. */
+function focusCorner(board: Board, r: Rect, zoom: number) {
+  const o = 8 / zoom, sz = 26 / zoom
+  const corners = [
+    { x: r.x + r.w + o, y: r.y + r.h + o }, { x: r.x + r.w + o, y: r.y - o - sz },
+    { x: r.x - o - sz, y: r.y + r.h + o }, { x: r.x - o - sz, y: r.y - o - sz },
+  ]
+  for (const c of corners) if (isFree({ x: c.x, y: c.y, w: sz, h: sz }, board, env.measurer)) return c
+  return corners[0]!
+}
+
+function fail(code: ErrorCode, opts: { retryable?: boolean; text?: string } = {}): void {
+  if (code === 'CANCELLED') return
+  const actions: NoticeAction[] =
+    code === 'NOT_CONFIGURED' || code === 'AUTH' ? ['settings', 'dismiss']
+    : code === 'EMPTY_FOCUS' || code === 'BUSY' || code === 'CONTEXT_TOO_LARGE' ? ['dismiss']
+    : code === 'RATE_LIMIT' && !opts.retryable ? ['dismiss']
+    : ['retry', 'dismiss']
+  notify({ tone: code === 'EMPTY_FOCUS' || code === 'BUSY' ? 'info' : 'error', text: opts.text ?? ERROR_COPY[code], actions, code })
+}
+
+function waitForIdleGesture(runId: Id): Promise<void> {
+  if (!getState().gestureActive) return Promise.resolve()
+  return new Promise((resolve) => {
+    const un = subscribe(() => {
+      if (!getState().gestureActive || !current(runId)) {
+        un()
+        resolve()
+      }
+    })
+  })
+}
+
+async function post(req: AskRequest, signal: AbortSignal): Promise<unknown> {
+  let res: Response
+  try {
+    res = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal })
+  } catch {
+    if (signal.aborted) throw new BoardError('CANCELLED')
+    throw new BoardError('PROVIDER', true)
+  }
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    if (signal.aborted) throw new BoardError('CANCELLED')
+    throw new BoardError(res.ok ? 'INVALID_PROPOSAL' : 'PROVIDER', true)
+  }
+  if (!res.ok) {
+    const err = ApiErrorSchema.safeParse(body)
+    if (err.success) throw new BoardError(err.data.error.code, err.data.error.retryable)
+    throw new BoardError('PROVIDER', true)
+  }
+  return body
+}
+
+/** Did anything the answer depends on change since capture? Camera and selection are ignored. */
+export function isStale(captured: Board, live: Board, req: AskRequest, depends: Id[], focusRects: Rect[]): boolean {
+  if (live.id !== captured.id) return true
+  const strict = new Set([...req.focus.primaryIds, ...depends])
+  for (const o of req.objects) {
+    const was = captured.items[o.id], now = live.items[o.id]
+    if (!was || !now) return true
+    if (now === was || now.modifiedRev === was.modifiedRev) continue
+    if (strict.has(o.id)) return true
+    // Supporting context may be moved, but not rewritten or rebound.
+    if (now.attribution.content.revision !== was.attribution.content.revision) return true
+    if (now.kind === 'arrow' && was.kind === 'arrow' && JSON.stringify([now.from, now.to]) !== JSON.stringify([was.from, was.to])) return true
+  }
+  // New human marks inside the focus may change the question; elsewhere they simply stay "recent".
+  for (const id of live.order) {
+    const it = live.items[id]!
+    if (it.createdRev <= captured.revision || captured.items[id]) continue
+    const b = boundsOf(it, live, env.measurer)
+    if (focusRects.some((r) => intersects(b, r))) return true
+  }
+  return false
+}
+
+export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> {
+  if (active) {
+    setState({ announce: 'An answer is already in progress. Press Escape to stop.' })
+    return
+  }
+  if (getState().gestureActive) return
+  const before = getState()
+  const priorSelection = before.editing?.priorSelection ?? []
+  const activeTextId = before.editing ? commitEditing() : null
+  const s = getState()
+  if (!s.board.order.length) return fail('EMPTY_FOCUS')
+  const status = s.status ?? (await refreshStatus())
+  if (active) return
+  if (!status) return fail('PROVIDER', { text: "Can't reach the local bridge. Start it with npm run dev, then retry." })
+  if (status.mode === 'unavailable') return fail('NOT_CONFIGURED')
+  if (status.mode === 'live' && !opts.confirmed && localStorage.getItem(CONSENT_KEY) !== '1') {
+    setState({ dialog: 'consent' })
+    return
+  }
+
+  // ---- capture: everything below works from this frozen snapshot -------------
+  const board = getState().board
+  const input = { ...focusInput(), activeTextId }
+  if (activeTextId && priorSelection.length) { input.selection = priorSelection; input.deliberate = true }
+  const fr = resolveFocus(board, input, env.measurer)
+  if (!fr.ok) return fail(fr.code)
+  const focus = fr.focus
+  const runId = newId('r')
+  const abort = new AbortController()
+  active = { runId, abort, boardId: board.id }
+  clearPresenceTimers()
+  const focusRects = focus.regions.map((r) => pad(r.bounds, 10))
+  const label = status.providerLabel
+  const first = focus.regions[0]!
+  notify(null)
+  setState({
+    run: { phase: 'preparing', runId, focusRects },
+    presence: { actorId: AGENT, worldPoint: focusCorner(board, first.bounds, s.camera.zoom), phase: 'focus', runId, label: `${label} · Focus`, ...(first.ids[0] ? { targetId: first.ids[0] } : {}) },
+    highlightIds: [],
+    resultIds: [],
+    announce: 'Preparing',
+  })
+
+  try {
+    const req = await buildRequest({ runId, board, focus, measurer: env.measurer, renderCrop, startingPoint: getState().note, previousSource, signal: abort.signal })
+    if (!current(runId) || getState().board.id !== board.id) throw new BoardError('CANCELLED')
+
+    setState({ run: { phase: 'requesting', runId, focusRects }, presence: { ...getState().presence!, phase: 'waiting' }, announce: `Asking ${label}` })
+    const body = await post(req, abort.signal)
+    if (!current(runId)) throw new BoardError('CANCELLED')
+
+    setState({ run: { phase: 'validating', runId, focusRects } })
+    const env1 = AskResponseSchema.safeParse(body)
+    if (!env1.success || env1.data.runId !== runId || env1.data.boardId !== board.id || env1.data.capturedRev !== board.revision) throw new BoardError('INVALID_PROPOSAL', true)
+    if (completed.includes(runId)) throw new BoardError('CANCELLED')
+    const check = checkProposal(env1.data.proposal, new Set(req.objects.map((o) => o.id)))
+    if (!check.ok) throw new BoardError('INVALID_PROPOSAL', true)
+    const proposal = check.proposal
+    const depends = [proposal.anchorId, ...proposal.links.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))]
+
+    // Never apply over an active gesture; wait, then re-check everything.
+    await waitForIdleGesture(runId)
+    if (!current(runId)) throw new BoardError('CANCELLED')
+    if (document.fonts?.ready) await document.fonts.ready
+    if (!current(runId)) throw new BoardError('CANCELLED')
+    await waitForIdleGesture(runId)
+    if (!current(runId)) throw new BoardError('CANCELLED')
+
+    // ---- from here to commit is synchronous -----------------------------------
+    setState({ run: { phase: 'placing', runId, focusRects } })
+    const live = getState()
+    const editing = live.editing
+    if (editing && !editing.isNew && (req.focus.primaryIds.includes(editing.id) || depends.includes(editing.id))) throw new BoardError('STALE', true)
+    if (isStale(board, live.board, req, depends, focusRects)) throw new BoardError('STALE', true)
+    const typing = editingRect()
+    const laid = layoutProposal(proposal, { board: live.board, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
+    const addedIds = laid.items.map((d) => d.id)
+    const tx = commit(create(laid.items), { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
+    if (!tx) throw new BoardError('INVALID_PROPOSAL', true)
+    completed.push(runId)
+    if (completed.length > 50) completed.shift()
+
+    const after = getState()
+    const resultBounds = union(addedIds.map((id) => boundsOf(after.board.items[id]!, after.board, env.measurer)))!
+    const firstBounds = boundsOf(after.board.items[laid.firstId]!, after.board, env.measurer)
+    const offscreen = !intersects(pad(resultBounds, -Math.min(resultBounds.w, resultBounds.h) * 0.3), viewportWorld(after))
+    const summary = proposal.blocks.slice().sort((a, b) => a.row - b.row || a.col - b.col)[0]!.content
+    setState({
+      presence: { actorId: AGENT, worldPoint: { x: firstBounds.x - 8 / after.camera.zoom, y: firstBounds.y + 6 / after.camera.zoom }, phase: 'placing', runId, targetId: laid.firstId, label },
+      highlightIds: addedIds,
+      resultIds: addedIds,
+      announce: `${label} added ${proposal.blocks.length === 1 ? 'a note' : `${proposal.blocks.length} notes`}: ${summary.slice(0, 140)}`,
+    })
+    if (offscreen) notify({ tone: 'info', text: 'The answer was placed off screen to avoid covering your work.', actions: ['show', 'dismiss'] })
+    presenceTimers.push(
+      setTimeout(() => { if (getState().presence?.runId === runId) setState({ presence: { ...getState().presence!, fading: true }, highlightIds: [] }) }, 1500),
+      setTimeout(() => { if (getState().presence?.runId === runId) setState({ presence: null }) }, 1900),
+    )
+    finish(runId, 'done')
+  } catch (e) {
+    const code: ErrorCode = e instanceof BoardError ? e.code : 'INVALID_PROPOSAL'
+    const mine = active?.runId === runId
+    if (mine) {
+      clearPresenceTimers()
+      setState({ presence: null })
+      finish(runId, code === 'CANCELLED' ? 'stopped' : 'idle')
+      if (code !== 'CANCELLED') fail(code, { retryable: e instanceof BoardError ? e.retryable : true })
+    }
+  }
+}
+
+export function grantLiveConsent(): void {
+  try { localStorage.setItem(CONSENT_KEY, '1') } catch { /* storage may be unavailable */ }
+  setState({ dialog: null })
+  void invoke({ confirmed: true })
+}
+
+export function showResult(): void {
+  const s = getState()
+  const ids = s.resultIds.filter((id) => s.board.items[id])
+  if (ids.length) fitIds(ids, 1)
+  if (s.notice?.actions.includes('show')) notify(null)
+}

@@ -1,0 +1,290 @@
+/**
+ * Wire contracts shared by the browser and the local bridge.
+ * Runtime validators are the single source of truth; types are inferred.
+ */
+import { z } from 'zod'
+
+export const PROTOCOL = 1 as const
+
+/** Tuning knobs from brief §10.3 and §11.2. */
+export const LIMITS = {
+  focusObjects: 50,
+  totalObjects: 100,
+  sceneChars: 16_000,
+  maxCrops: 2,
+  cropLongEdge: 1600,
+  pngBytes: 4 * 1024 * 1024,
+  httpBytes: 7 * 1024 * 1024,
+  startingPointChars: 600,
+  blocks: 12,
+  links: 16,
+  blockChars: 360,
+  labelChars: 56,
+  outputChars: 2400,
+  rows: 12,
+  cols: 2,
+} as const
+
+const finite = z.number().finite()
+export const PointSchema = z.strictObject({ x: finite, y: finite })
+export const RectSchema = z.strictObject({ x: finite, y: finite, w: finite.min(0), h: finite.min(0) })
+export type Point = z.infer<typeof PointSchema>
+export type Rect = z.infer<typeof RectSchema>
+
+/** IDs are short tokens. Reserved object keys are rejected. */
+const RESERVED = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'hasOwnProperty'])
+export const IdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/)
+  .refine((s) => !RESERVED.has(s), 'reserved id')
+
+export const OriginSchema = z.enum(['human', 'agent'])
+export type Origin = z.infer<typeof OriginSchema>
+
+export const RoleSchema = z.enum([
+  'answer',
+  'step',
+  'assumption',
+  'example',
+  'correction',
+  'question',
+  'label',
+  'uncertainty',
+])
+export type Role = z.infer<typeof RoleSchema>
+
+export const SideSchema = z.enum(['n', 'e', 's', 'w', 'auto'])
+export const EndpointSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('point'), p: PointSchema }),
+  z.strictObject({ type: z.literal('bound'), itemId: IdSchema, side: SideSchema }),
+  z.strictObject({ type: z.literal('onArrow'), itemId: IdSchema, t: finite.min(0).max(1) }),
+])
+export type Endpoint = z.infer<typeof EndpointSchema>
+
+export const ItemKindSchema = z.enum(['ink', 'rect', 'ellipse', 'text', 'arrow'])
+export const TextFormatSchema = z.enum(['plain', 'rich', 'math'])
+export const ActionKindSchema = z.enum([
+  'create',
+  'editContent',
+  'move',
+  'resize',
+  'restyle',
+  'bind',
+  'group',
+  'delete',
+  'duplicate',
+  'undo',
+  'redo',
+])
+export type ActionKind = z.infer<typeof ActionKindSchema>
+
+export const SceneItemSchema = z.strictObject({
+  id: IdSchema,
+  kind: ItemKindSchema,
+  bounds: RectSchema,
+  source: z.string().max(LIMITS.sceneChars).optional(),
+  /** Text of a directly edited expression before the human's latest edit, when known locally. */
+  previousSource: z.string().max(2000).optional(),
+  truncated: z.boolean().optional(),
+  format: TextFormatSchema.optional(),
+  createdBy: OriginSchema,
+  lastEditedBy: OriginSchema,
+  /** Who wrote the current words / placed the current geometry. A move is not agreement. */
+  contentBy: OriginSchema,
+  geometryBy: OriginSchema,
+  lastActionKind: ActionKindSchema,
+  modifiedRev: z.number().int().min(0),
+  role: RoleSchema.optional(),
+  endpoints: z.tuple([EndpointSchema, EndpointSchema]).optional(),
+  relatesTo: z.array(IdSchema).max(32).optional(),
+  groupId: IdSchema.optional(),
+})
+export type SceneItem = z.infer<typeof SceneItemSchema>
+
+export const CropSchema = z.strictObject({
+  worldBounds: RectSchema,
+  width: z.number().int().min(1).max(LIMITS.cropLongEdge),
+  height: z.number().int().min(1).max(LIMITS.cropLongEdge),
+  pngBase64: z.string().regex(/^[A-Za-z0-9+/]+=*$/),
+})
+export type Crop = z.infer<typeof CropSchema>
+
+export const AskRequestSchema = z.strictObject({
+  protocol: z.literal(PROTOCOL),
+  runId: IdSchema,
+  boardId: IdSchema,
+  capturedRev: z.number().int().min(0),
+  focus: z.strictObject({
+    mode: z.enum(['text', 'selection', 'recent', 'viewport']),
+    primaryIds: z.array(IdSchema).max(LIMITS.focusObjects),
+    recentIds: z.array(IdSchema).max(LIMITS.totalObjects),
+    focusBounds: RectSchema,
+  }),
+  objects: z.array(SceneItemSchema).min(1).max(LIMITS.totalObjects),
+  crops: z.array(CropSchema).min(1).max(LIMITS.maxCrops),
+  startingPoint: z.string().max(LIMITS.startingPointChars).optional(),
+  omittedSupportCount: z.number().int().min(0),
+})
+export type AskRequest = z.infer<typeof AskRequestSchema>
+
+const KeySchema = z.string().regex(/^[A-Za-z0-9]{1,12}$/)
+const RefSchema = z.string().regex(/^(new:[A-Za-z0-9]{1,12}|item:[A-Za-z0-9_-]{1,64})$/)
+
+export const BlockSchema = z.strictObject({
+  key: KeySchema,
+  role: RoleSchema,
+  visual: z.enum(['text', 'math', 'box', 'ellipse']),
+  content: z.string().min(1).max(LIMITS.blockChars),
+  row: z.number().int().min(0).max(LIMITS.rows - 1),
+  col: z.number().int().min(0).max(LIMITS.cols - 1),
+})
+export type Block = z.infer<typeof BlockSchema>
+
+export const LinkSchema = z.strictObject({
+  from: RefSchema,
+  to: RefSchema,
+  label: z.string().max(LIMITS.labelChars),
+  style: z.enum(['arrow', 'leader', 'dashed']),
+})
+export type Link = z.infer<typeof LinkSchema>
+
+export const ProposalSchema = z.strictObject({
+  protocol: z.literal(PROTOCOL),
+  intent: z.enum(['explain', 'review', 'compare', 'clarify', 'illustrate']),
+  anchorId: IdSchema,
+  side: z.enum(['right', 'below', 'left', 'above', 'auto']),
+  blocks: z.array(BlockSchema).min(1).max(LIMITS.blocks),
+  links: z.array(LinkSchema).max(LIMITS.links),
+})
+export type Proposal = z.infer<typeof ProposalSchema>
+
+export const AskResponseSchema = z.strictObject({
+  runId: IdSchema,
+  boardId: IdSchema,
+  capturedRev: z.number().int().min(0),
+  proposal: ProposalSchema,
+})
+export type AskResponse = z.infer<typeof AskResponseSchema>
+
+export const ErrorCodeSchema = z.enum([
+  'EMPTY_FOCUS',
+  'CONTEXT_TOO_LARGE',
+  'CROP_FAILED',
+  'NOT_CONFIGURED',
+  'AUTH',
+  'BUSY',
+  'RATE_LIMIT',
+  'TIMEOUT',
+  'INVALID_PROPOSAL',
+  'STALE',
+  'CANCELLED',
+  'SAVE_FAILED',
+  'BAD_REQUEST',
+  'PROVIDER',
+])
+export type ErrorCode = z.infer<typeof ErrorCodeSchema>
+
+export const ApiErrorSchema = z.strictObject({
+  error: z.strictObject({
+    code: ErrorCodeSchema,
+    message: z.string().max(200),
+    retryable: z.boolean(),
+  }),
+})
+export type ApiError = z.infer<typeof ApiErrorSchema>
+
+export const StatusSchema = z.strictObject({
+  protocol: z.literal(PROTOCOL),
+  mode: z.enum(['demo', 'live', 'unavailable']),
+  /** Short label stamped on contributions and shown on the agent cursor. */
+  providerLabel: z.string().max(24),
+  providerName: z.string().max(64),
+  configured: z.boolean(),
+  detail: z.string().max(200).optional(),
+})
+export type Status = z.infer<typeof StatusSchema>
+
+/** Safe user-facing copy per failure code (brief §14.4). */
+export const ERROR_COPY: Record<ErrorCode, string> = {
+  EMPTY_FOCUS: 'Draw or write something first.',
+  CONTEXT_TOO_LARGE: 'Select a smaller area and ask again.',
+  CROP_FAILED: "Couldn't capture that drawing. Try a smaller selection.",
+  NOT_CONFIGURED: "Live AI isn't configured. Open setup.",
+  AUTH: "Check the server's provider credentials.",
+  BUSY: 'An answer is already in progress.',
+  RATE_LIMIT: 'Provider limit reached. Try again later.',
+  TIMEOUT: 'The request timed out. Your board is unchanged.',
+  INVALID_PROPOSAL: "The answer couldn't be placed safely. Retry.",
+  STALE: 'The drawing changed while I was working. Ask again.',
+  CANCELLED: '',
+  SAVE_FAILED: "Changes aren't saved. Export a copy.",
+  BAD_REQUEST: "That request couldn't be sent. Try a smaller selection.",
+  PROVIDER: 'The provider returned an error. Your board is unchanged.',
+}
+
+export class BoardError extends Error {
+  constructor(
+    public code: ErrorCode,
+    public retryable = false,
+  ) {
+    super(ERROR_COPY[code] || code)
+    this.name = 'BoardError'
+  }
+}
+
+const UNSAFE_MARKUP = /<\s*\/?\s*(script|iframe|object|embed|style|link|img|svg|a)\b|javascript:|\\(href|url|htmlClass|htmlId|htmlStyle|htmlData|includegraphics|input|def|gdef|newcommand|renewcommand)\b/i
+
+export type ProposalCheck = { ok: true; proposal: Proposal } | { ok: false; reason: string }
+
+/**
+ * Structural + semantic validation of a model proposal against the captured context.
+ * Used identically by the bridge (before replying) and the browser (before placing).
+ * Never repairs: any problem rejects the whole proposal.
+ */
+export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): ProposalCheck {
+  const parsed = ProposalSchema.safeParse(raw)
+  if (!parsed.success) return { ok: false, reason: 'schema' }
+  const p = parsed.data
+  if (!contextIds.has(p.anchorId)) return { ok: false, reason: 'anchor' }
+  const keys = new Set<string>()
+  const cells = new Set<string>()
+  let chars = 0
+  for (const b of p.blocks) {
+    if (keys.has(b.key)) return { ok: false, reason: 'duplicate key' }
+    keys.add(b.key)
+    const cell = `${b.row}:${b.col}`
+    if (cells.has(cell)) return { ok: false, reason: 'duplicate cell' }
+    cells.add(cell)
+    if (!b.content.trim()) return { ok: false, reason: 'empty block' }
+    if (UNSAFE_MARKUP.test(b.content)) return { ok: false, reason: 'unsafe markup' }
+    chars += b.content.length
+  }
+  const seenLinks = new Set<string>()
+  for (const l of p.links) {
+    if (l.from === l.to) return { ok: false, reason: 'self link' }
+    if (UNSAFE_MARKUP.test(l.label)) return { ok: false, reason: 'unsafe markup' }
+    let newEnds = 0
+    for (const ref of [l.from, l.to]) {
+      if (ref.startsWith('new:')) {
+        if (!keys.has(ref.slice(4))) return { ok: false, reason: 'unresolved block' }
+        newEnds++
+      } else if (!contextIds.has(ref.slice(5))) return { ok: false, reason: 'unresolved item' }
+    }
+    if (newEnds === 0) return { ok: false, reason: 'link between existing items' }
+    const k = `${l.from}>${l.to}`
+    if (seenLinks.has(k)) return { ok: false, reason: 'duplicate link' }
+    seenLinks.add(k)
+    chars += l.label.length
+  }
+  if (chars > LIMITS.outputChars) return { ok: false, reason: 'too long' }
+  if (p.intent === 'clarify' && (p.blocks.length !== 1 || p.links.length > 2))
+    return { ok: false, reason: 'clarify shape' }
+  return { ok: true, proposal: p }
+}
+
+/** The provider interface both adapters implement (brief §14.1). */
+export interface BoardProvider {
+  readonly label: string
+  readonly name: string
+  propose(input: AskRequest, signal: AbortSignal): Promise<Proposal>
+}

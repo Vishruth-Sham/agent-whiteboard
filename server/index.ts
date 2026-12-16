@@ -1,0 +1,610 @@
+/**
+ * Local bridge (brief §14.3). Loopback only. Two API routes, optional static preview.
+ * Logs carry run status, timing, sizes and counts. Never content.
+ */
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  AskRequestSchema,
+  BoardError,
+  ERROR_COPY,
+  ErrorCodeSchema,
+  LIMITS,
+  PROTOCOL,
+  checkProposal,
+  type ApiError,
+  type AskRequest,
+  type AskResponse,
+  type BoardProvider,
+  type ErrorCode,
+  type Status,
+} from '../shared/contracts.ts'
+import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/claudeAgent.ts'
+import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
+
+export const DEFAULT_PORT = 8787
+export const DEFAULT_TIMEOUT_MS = 75_000
+const RUN_ID_CACHE = 200
+const HOST = '127.0.0.1'
+
+const HTTP_STATUS: Record<ErrorCode, number> = {
+  BAD_REQUEST: 400,
+  EMPTY_FOCUS: 400,
+  CROP_FAILED: 400,
+  STALE: 409,
+  SAVE_FAILED: 500,
+  AUTH: 401,
+  BUSY: 409,
+  CONTEXT_TOO_LARGE: 413,
+  RATE_LIMIT: 429,
+  CANCELLED: 499,
+  PROVIDER: 502,
+  INVALID_PROPOSAL: 502,
+  NOT_CONFIGURED: 503,
+  TIMEOUT: 504,
+}
+const RETRYABLE: ReadonlySet<ErrorCode> = new Set(['BUSY', 'RATE_LIMIT', 'TIMEOUT', 'INVALID_PROPOSAL', 'PROVIDER'])
+
+export type Mode = Status['mode']
+export type Selection = { provider: BoardProvider | null; status: Status }
+
+/** Choose the provider from the server environment. Live never falls back to the fixture. */
+export function selectProvider(env: Env = process.env): Selection {
+  const which = (env.BOARD_PROVIDER ?? 'fixture').trim().toLowerCase() || 'fixture'
+  if (which === 'fixture') {
+    const provider = new FixtureProvider()
+    return {
+      provider,
+      status: {
+        protocol: PROTOCOL,
+        mode: 'demo',
+        providerLabel: provider.label,
+        providerName: provider.name,
+        configured: true,
+        detail: 'Demo answers are scripted. Nothing leaves this computer.',
+      },
+    }
+  }
+  if (which === 'claude') {
+    if (isLiveConfigured(env)) {
+      const provider = new ClaudeAgentProvider({ env })
+      return {
+        provider,
+        status: {
+          protocol: PROTOCOL,
+          mode: 'live',
+          providerLabel: provider.label,
+          providerName: provider.name,
+          configured: true,
+          detail: 'Asking sends the focused part of the board to the provider.',
+        },
+      }
+    }
+    return {
+      provider: null,
+      status: {
+        protocol: PROTOCOL,
+        mode: 'unavailable',
+        providerLabel: 'Claude',
+        providerName: 'Claude Agent SDK',
+        configured: false,
+        detail: 'Set provider credentials in the server environment, then restart.',
+      },
+    }
+  }
+  return {
+    provider: null,
+    status: {
+      protocol: PROTOCOL,
+      mode: 'unavailable',
+      providerLabel: 'AI',
+      providerName: 'Unknown provider',
+      configured: false,
+      detail: 'BOARD_PROVIDER must be "fixture" or "claude".',
+    },
+  }
+}
+
+export type ServerOptions = {
+  /** Injected provider. `null` means live mode without configuration. Omit to select from `env`. */
+  provider?: BoardProvider | null
+  /** Status mode for an injected provider. Default: demo for label "Demo", live otherwise, unavailable for null. */
+  mode?: Mode
+  env?: Env
+  timeoutMs?: number
+  /** Absolute path of a built `dist/` to serve, or false. */
+  serveDist?: string | false
+  /** Enable /api/test/* (only honoured for the fixture provider). */
+  testHooks?: boolean
+  /** Safe one-line diagnostics. Default console.log. */
+  log?: (line: string) => void
+}
+
+export type BoardServer = {
+  server: http.Server
+  status: Status
+  stats: { askCount: number; providerCalls: number }
+  /** Listen on 127.0.0.1. Port 0 picks an ephemeral port. */
+  listen(port?: number): Promise<{ port: number; url: string }>
+  close(): Promise<void>
+}
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    public code: ErrorCode,
+  ) {
+    super(code)
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
+  if (res.headersSent || res.destroyed) return
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...extra,
+  })
+  res.end(text)
+}
+
+function sendError(res: ServerResponse, code: ErrorCode, status = HTTP_STATUS[code], extra: Record<string, string> = {}): void {
+  const body: ApiError = { error: { code, message: ERROR_COPY[code], retryable: RETRYABLE.has(code) } }
+  sendJson(res, status, body, extra)
+}
+
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i
+
+function hostAllowed(req: IncomingMessage): boolean {
+  const host = req.headers.host
+  return typeof host === 'string' && LOOPBACK_HOST.test(host)
+}
+
+function originAllowed(req: IncomingMessage): boolean {
+  const origin = req.headers.origin
+  if (origin === undefined) return true
+  try {
+    const u = new URL(origin)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
+  } catch {
+    return false
+  }
+}
+
+function isJson(req: IncomingMessage): boolean {
+  const ct = req.headers['content-type']
+  return typeof ct === 'string' && /^application\/json\s*(;|$)/i.test(ct.trim())
+}
+
+/**
+ * Read a body with a hard cap. Rejects from Content-Length before reading anything,
+ * and again while streaming. After a rejection the rest of the upload is discarded
+ * without buffering so the client can still read the error.
+ */
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const discard = () => {
+      let wasted = 0
+      req.on('data', (c: Buffer) => {
+        wasted += c.length
+        if (wasted > limit * 2) req.destroy()
+      })
+      req.resume()
+    }
+    const declared = Number(req.headers['content-length'])
+    if (Number.isFinite(declared) && declared > limit) {
+      discard()
+      return reject(new HttpError(413, 'CONTEXT_TOO_LARGE'))
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    let done = false
+    req.on('data', (c: Buffer) => {
+      if (done) return
+      size += c.length
+      if (size > limit) {
+        done = true
+        chunks.length = 0
+        discard()
+        reject(new HttpError(413, 'CONTEXT_TOO_LARGE'))
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => {
+      if (done) return
+      done = true
+      resolve(Buffer.concat(chunks))
+    })
+    req.on('error', () => {
+      if (done) return
+      done = true
+      reject(new HttpError(400, 'BAD_REQUEST'))
+    })
+    req.on('close', () => {
+      if (done) return
+      done = true
+      reject(new HttpError(499, 'CANCELLED'))
+    })
+  })
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/** Width and height from a PNG's IHDR, or null when the bytes are not a PNG. */
+export function readPngSize(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length < 33) return null
+  if (!buf.subarray(0, 8).equals(PNG_SIGNATURE)) return null
+  if (buf.readUInt32BE(8) !== 13 || buf.toString('latin1', 12, 16) !== 'IHDR') return null
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+}
+
+/** Decode and verify every crop. Returns the combined decoded byte count. */
+export function checkCrops(req: AskRequest): number {
+  let total = 0
+  for (const crop of req.crops) {
+    if (crop.pngBase64.length % 4 !== 0) throw new HttpError(400, 'BAD_REQUEST')
+    // Bound the decode by the encoded length before allocating.
+    if ((crop.pngBase64.length / 4) * 3 > LIMITS.pngBytes + 3) throw new HttpError(413, 'CONTEXT_TOO_LARGE')
+    const bytes = Buffer.from(crop.pngBase64, 'base64')
+    total += bytes.length
+    if (total > LIMITS.pngBytes) throw new HttpError(413, 'CONTEXT_TOO_LARGE')
+    const size = readPngSize(bytes)
+    if (!size) throw new HttpError(400, 'BAD_REQUEST')
+    if (size.width !== crop.width || size.height !== crop.height) throw new HttpError(400, 'BAD_REQUEST')
+    if (size.width > LIMITS.cropLongEdge || size.height > LIMITS.cropLongEdge) throw new HttpError(400, 'BAD_REQUEST')
+  }
+  return total
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm',
+}
+
+async function fileAt(p: string): Promise<{ path: string; size: number } | null> {
+  try {
+    const s = await stat(p)
+    return s.isFile() ? { path: p, size: s.size } : null
+  } catch {
+    return null
+  }
+}
+
+async function serveStatic(req: IncomingMessage, res: ServerResponse, root: string, pathname: string): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' }).end()
+    return
+  }
+  let rel: string
+  try {
+    rel = decodeURIComponent(pathname)
+  } catch {
+    res.writeHead(400).end()
+    return
+  }
+  if (rel.includes('\0') || rel.includes('\\')) {
+    res.writeHead(400).end()
+    return
+  }
+  const target = path.resolve(root, '.' + path.posix.normalize('/' + rel))
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    res.writeHead(403).end()
+    return
+  }
+  let file = target === root ? null : await fileAt(target)
+  let fallback = false
+  if (!file) {
+    // SPA fallback for navigations only. A missing asset stays a 404.
+    if (path.extname(target) !== '' && target !== root) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found')
+      return
+    }
+    file = await fileAt(path.join(root, 'index.html'))
+    fallback = true
+    if (!file) {
+      res
+        .writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+        .end('No build found. Run "npm run build" first.')
+      return
+    }
+  }
+  const ext = path.extname(file.path).toLowerCase()
+  const isHtml = ext === '.html'
+  res.writeHead(200, {
+    'Content-Type': CONTENT_TYPES[ext] ?? 'application/octet-stream',
+    'Content-Length': file.size,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control':
+      !isHtml && !fallback && /[\\/]assets[\\/]/.test(file.path) ? 'public, max-age=31536000, immutable' : 'no-cache',
+  })
+  if (req.method === 'HEAD') {
+    res.end()
+    return
+  }
+  createReadStream(file.path)
+    .on('error', () => res.destroy())
+    .pipe(res)
+}
+
+export function createServer(opts: ServerOptions = {}): BoardServer {
+  const env = opts.env ?? process.env
+  const log = opts.log ?? ((line: string) => console.log(line))
+  let provider: BoardProvider | null
+  let status: Status
+  if (opts.provider !== undefined) {
+    provider = opts.provider
+    const mode: Mode = opts.mode ?? (provider === null ? 'unavailable' : provider.label === 'Demo' ? 'demo' : 'live')
+    status = {
+      protocol: PROTOCOL,
+      mode,
+      providerLabel: (provider?.label ?? 'AI').slice(0, 24),
+      providerName: (provider?.name ?? 'Not configured').slice(0, 64),
+      configured: provider !== null && mode !== 'unavailable',
+    }
+    if (mode === 'unavailable') provider = null
+  } else {
+    ;({ provider, status } = selectProvider(env))
+  }
+  const envTimeout = Number(env.BOARD_TIMEOUT_MS)
+  const timeoutMs = opts.timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : DEFAULT_TIMEOUT_MS)
+  const distRoot = opts.serveDist ? path.resolve(opts.serveDist) : null
+  const hooksOn =
+    (opts.testHooks ?? env.BOARD_TEST_HOOKS === '1') && provider instanceof FixtureProvider && status.mode === 'demo'
+
+  const stats = { askCount: 0, providerCalls: 0 }
+  const recentRunIds = new Set<string>()
+  let active = false
+
+  async function handleAsk(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    stats.askCount++
+    const started = Date.now()
+    if (!isJson(req)) {
+      req.resume()
+      return sendError(res, 'BAD_REQUEST')
+    }
+    // Cheap rejections come before the body is read.
+    if (!provider) {
+      req.resume()
+      log('[ask] status=NOT_CONFIGURED')
+      return sendError(res, 'NOT_CONFIGURED')
+    }
+    if (active) {
+      req.resume()
+      log('[ask] status=BUSY')
+      return sendError(res, 'BUSY')
+    }
+
+    const raw = await readBody(req, LIMITS.httpBytes)
+    let json: unknown
+    try {
+      json = JSON.parse(raw.toString('utf8'))
+    } catch {
+      throw new HttpError(400, 'BAD_REQUEST')
+    }
+    const parsed = AskRequestSchema.safeParse(json)
+    if (!parsed.success) throw new HttpError(400, 'BAD_REQUEST')
+    const ask = parsed.data
+    const sceneChars = ask.objects.reduce((n, o) => n + (o.source?.length ?? 0), 0)
+    if (sceneChars > LIMITS.sceneChars) throw new HttpError(413, 'CONTEXT_TOO_LARGE')
+    const pngBytes = checkCrops(ask)
+
+    // Synchronous from here to the provider call: no second run can slip in.
+    if (active) return sendError(res, 'BUSY')
+    if (recentRunIds.has(ask.runId)) throw new HttpError(400, 'BAD_REQUEST')
+    recentRunIds.add(ask.runId)
+    if (recentRunIds.size > RUN_ID_CACHE) recentRunIds.delete(recentRunIds.values().next().value as string)
+    active = true
+
+    const controller = new AbortController()
+    let timedOut = false
+    let clientGone = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    const onClose = () => {
+      if (res.writableFinished) return
+      clientGone = true
+      controller.abort()
+    }
+    res.on('close', onClose)
+
+    const finish = (code: ErrorCode | 'OK', extra = '') =>
+      log(
+        `[ask] run=${ask.runId} status=${code} ms=${Date.now() - started} bytes=${raw.length} png=${pngBytes} objects=${ask.objects.length} crops=${ask.crops.length}${extra}`,
+      )
+
+    try {
+      stats.providerCalls++
+      // Respond on abort even if a provider ignores the signal.
+      const aborted = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new BoardError('CANCELLED')), { once: true })
+      })
+      const pending = provider.propose(ask, controller.signal)
+      pending.catch(() => {})
+      aborted.catch(() => {})
+      const rawProposal = await Promise.race([pending, aborted])
+
+      if (clientGone) return finish('CANCELLED')
+      if (timedOut) {
+        finish('TIMEOUT')
+        return sendError(res, 'TIMEOUT')
+      }
+      const check = checkProposal(rawProposal, new Set(ask.objects.map((o) => o.id)))
+      if (!check.ok) {
+        // The reason names a rule, never content.
+        finish('INVALID_PROPOSAL', ` reason=${check.reason.replace(/\s+/g, '_')}`)
+        return sendError(res, 'INVALID_PROPOSAL')
+      }
+      const body: AskResponse = {
+        runId: ask.runId,
+        boardId: ask.boardId,
+        capturedRev: ask.capturedRev,
+        proposal: check.proposal,
+      }
+      finish('OK', ` blocks=${check.proposal.blocks.length} links=${check.proposal.links.length}`)
+      sendJson(res, 200, body)
+    } catch (err) {
+      if (clientGone) return finish('CANCELLED')
+      let code: ErrorCode = 'PROVIDER'
+      if (timedOut) code = 'TIMEOUT'
+      else if (err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success) code = err.code
+      finish(code)
+      sendError(res, code)
+    } finally {
+      clearTimeout(timer)
+      res.off('close', onClose)
+      active = false
+    }
+  }
+
+  async function handleTestFixture(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!isJson(req)) {
+      req.resume()
+      return sendError(res, 'BAD_REQUEST')
+    }
+    const raw = await readBody(req, 4096)
+    let body: unknown
+    try {
+      body = JSON.parse(raw.toString('utf8'))
+    } catch {
+      throw new HttpError(400, 'BAD_REQUEST')
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'BAD_REQUEST')
+    const b = body as Record<string, unknown>
+    if (b.reset === true) {
+      resetFixtureControl()
+      stats.askCount = 0
+      stats.providerCalls = 0
+    }
+    if ('sleepMs' in b) {
+      if (typeof b.sleepMs !== 'number' || !(b.sleepMs >= 0) || b.sleepMs > 600_000) throw new HttpError(400, 'BAD_REQUEST')
+      fixtureControl.sleepMs = b.sleepMs
+    }
+    if ('failCode' in b) {
+      if (b.failCode === null) fixtureControl.failCode = null
+      else {
+        const code = ErrorCodeSchema.safeParse(b.failCode)
+        if (!code.success) throw new HttpError(400, 'BAD_REQUEST')
+        fixtureControl.failCode = code.data
+      }
+    }
+    if ('malformed' in b) {
+      if (typeof b.malformed !== 'boolean') throw new HttpError(400, 'BAD_REQUEST')
+      fixtureControl.malformed = b.malformed
+    }
+    sendJson(res, 200, { ...fixtureControl })
+  }
+
+  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!hostAllowed(req) || !originAllowed(req)) {
+      req.resume()
+      return sendError(res, 'BAD_REQUEST', 403)
+    }
+    let pathname: string
+    try {
+      pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+    } catch {
+      return sendError(res, 'BAD_REQUEST')
+    }
+    if (pathname === '/api/status') {
+      if (req.method !== 'GET') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'GET' })
+      return sendJson(res, 200, status)
+    }
+    if (pathname === '/api/ask') {
+      if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
+      return handleAsk(req, res)
+    }
+    if (hooksOn && pathname === '/api/test/fixture' && req.method === 'POST') return handleTestFixture(req, res)
+    if (hooksOn && pathname === '/api/test/stats' && req.method === 'GET') return sendJson(res, 200, { ...stats })
+    if (pathname === '/api' || pathname.startsWith('/api/')) return sendError(res, 'BAD_REQUEST', 404)
+    if (distRoot) return serveStatic(req, res, distRoot, pathname)
+    return sendError(res, 'BAD_REQUEST', 404)
+  }
+
+  const server = http.createServer((req, res) => {
+    route(req, res).catch((err: unknown) => {
+      if (err instanceof HttpError) {
+        if (err.code === 'CANCELLED') return
+        // An early rejection leaves an unread upload behind: do not reuse the socket.
+        return sendError(res, err.code, err.status, err.status === 413 ? { Connection: 'close' } : {})
+      }
+      log('[server] status=INTERNAL')
+      sendError(res, 'PROVIDER', 500)
+    })
+  })
+  // Headers must arrive promptly. The run itself is bounded by timeoutMs.
+  server.headersTimeout = 15_000
+  server.requestTimeout = 0
+
+  return {
+    server,
+    status,
+    stats,
+    listen(port = 0) {
+      return new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(port, HOST, () => {
+          server.off('error', reject)
+          const addr = server.address()
+          const actual = typeof addr === 'object' && addr ? addr.port : port
+          resolve({ port: actual, url: `http://${HOST}:${actual}` })
+        })
+      })
+    },
+    close() {
+      return new Promise((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      })
+    },
+  }
+}
+
+/** Start from the process environment and argv. */
+export async function start(argv: readonly string[] = process.argv.slice(2), env: Env = process.env): Promise<BoardServer> {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const serveDist = argv.includes('--serve-dist') ? path.resolve(here, '..', 'dist') : false
+  const portEnv = Number(env.BOARD_PORT)
+  const port = Number.isInteger(portEnv) && portEnv > 0 && portEnv < 65536 ? portEnv : DEFAULT_PORT
+  const board = createServer({ env, serveDist })
+  const { url } = await board.listen(port)
+  console.log(
+    `[server] ${url} mode=${board.status.mode} provider=${board.status.providerLabel}${serveDist ? ' static=dist' : ''}`,
+  )
+  return board
+}
+
+const isMain = !!process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+if (isMain) {
+  start().catch((err: unknown) => {
+    const code = (err as NodeJS.ErrnoException | null)?.code
+    console.error(code === 'EADDRINUSE' ? '[server] The port is already in use. Set BOARD_PORT.' : '[server] Failed to start.')
+    process.exit(1)
+  })
+}
