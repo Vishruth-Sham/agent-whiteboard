@@ -9,6 +9,7 @@ import { create } from '../board/commands.ts'
 import { boundsOf, intersects, pad, union } from '../board/geometry.ts'
 import { AGENT, newId, type Board, type Id, type Rect } from '../board/types.ts'
 import { commit, commitEditing, editingRect, env, fitIds, hooks, previousSource } from '../editor/actions.ts'
+import { parseCommand, runCommand } from '../editor/commands.ts'
 import { getState, notify, setState, subscribe, viewportWorld, type NoticeAction } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
 import { isFree, layoutProposal } from './layout.ts'
@@ -166,6 +167,10 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
   const before = getState()
   const priorSelection = before.editing?.priorSelection ?? []
   const activeTextId = before.editing ? commitEditing() : null
+  // Plain-words board commands ("clear the screen", "new note called X") run here, not on the model.
+  const typed = activeTextId ? getState().board.items[activeTextId] : undefined
+  const command = typed?.kind === 'text' ? parseCommand(typed.source) : null
+  if (command) return runCommand(command, activeTextId)
   const s = getState()
   if (!s.board.order.length) return fail('EMPTY_FOCUS')
   const status = s.status ?? (await refreshStatus())

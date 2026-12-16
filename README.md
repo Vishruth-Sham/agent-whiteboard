@@ -118,6 +118,14 @@ BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev
 With `BOARD_PROVIDER=claude` and no credentials, the status chip reads **Unavailable** and Ask says
 so. A live failure never falls back to a Demo answer.
 
+### Board commands in plain words
+
+Type or say a short instruction and Ask, and the board does it at once without calling the model:
+"clear the screen", "start a new note called Physics 101", "rename this board to Week 3",
+"undo that", "zoom to fit". The command line itself never stays on the board. Clearing is one ⌘Z
+away; a new board keeps the previous one as a recovery copy. Anything longer or not matching a
+command goes to the model as usual (`src/editor/commands.ts`).
+
 ### Developer panel
 
 Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the
