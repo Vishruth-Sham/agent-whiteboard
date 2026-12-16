@@ -147,6 +147,16 @@ and placed in free space as one group; a `world` drawing uses board coordinates 
 underline or point at things already on the board. The prompt tells the model to pick the form that
 fits the question and to keep flowcharts for actual pipelines.
 
+### Ink drawing programs
+
+For pictures with many parts, curves or repetition (a bicycle, a neuron, a tree), the model can
+answer with a short JavaScript `program` in the drawing language of
+[Ink](https://github.com/Vishruth-Sham/Ink) (installed as the `ink-board` dependency). The server
+runs it in Ink's QuickJS sandbox on a throwaway in-memory Ink board (1.2 s, 32 MB, no DOM, Node,
+network or timers), flattens the marks into an ordinary local drawing with colours snapped to the
+board palette, and sends only that drawing to the browser. If the program fails, the model gets the
+error and one retry. Errors and the program text show in the developer panel.
+
 ### Developer panel
 
 Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the

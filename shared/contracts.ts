@@ -127,6 +127,8 @@ export const AskRequestSchema = z.strictObject({
   omittedSupportCount: z.number().int().min(0),
   /** Empty areas of the visible board, nearest the focus first: where an answer fits without overlap. */
   freeSpace: z.array(RectSchema).max(8).optional(),
+  /** Set by the server on a retry: why the previous answer's program failed. */
+  repair: z.string().max(5000).optional(),
   /** The part of the board the person can currently see. */
   view: RectSchema.optional(),
   /** Earlier questions on this board and what was answered, oldest first. */
@@ -168,7 +170,7 @@ export const ShapeSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('path'),
     /** Flat list x1,y1,x2,y2,... */
-    points: z.array(coord).min(4).max(600),
+    points: z.array(coord).min(4).max(2000),
     smooth: z.boolean().optional(),
     closed: z.boolean().optional(),
     dashed: z.boolean().optional(),
@@ -222,7 +224,7 @@ export type Shape = z.infer<typeof ShapeSchema>
 export const DrawingSchema = z.strictObject({
   /** local: coordinates on the drawing's own canvas, placed by the board in free space (see "at"). world: exact board coordinates, for marking up existing objects. */
   space: z.enum(['local', 'world']),
-  shapes: z.array(ShapeSchema).min(1).max(80),
+  shapes: z.array(ShapeSchema).min(1).max(400),
 })
 export type Drawing = z.infer<typeof DrawingSchema>
 
@@ -245,6 +247,8 @@ export const ProposalSchema = z.strictObject({
   edits: z.array(EditSchema).max(40).optional(),
   /** Freeform drawing: sketches, curves, plots, shapes and free text, instead of a block layout. */
   drawing: DrawingSchema.optional(),
+  /** A program in Ink's drawing language. The server runs it and replaces it with "drawing"; the board never sees it. */
+  program: z.string().max(20_000).optional(),
   /** Optional world position for the top-left of the answer. The board keeps it if the space is free, else moves it to the nearest free spot. */
   at: PointSchema.optional(),
 })
@@ -345,6 +349,7 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
   const asked = p.edits?.length ?? 0
   const edits = (p.edits ?? []).filter((e) => contextIds.has(e.id))
   if (p.edits) p.edits = edits
+  if (p.program) return { ok: false, reason: 'program not run' }
   if (!p.blocks.length && !edits.length && !p.drawing) return { ok: false, reason: asked ? 'unresolved edit' : 'empty' }
   if (p.drawing) {
     let points = 0
@@ -371,7 +376,7 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
         }
       }
     }
-    if (points > 3000) return { ok: false, reason: 'too many points' }
+    if (points > 12_000) return { ok: false, reason: 'too many points' }
     if (drawChars > LIMITS.outputChars) return { ok: false, reason: 'too long' }
   }
   const edited = new Set<string>()

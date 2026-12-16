@@ -26,6 +26,7 @@ import {
 } from '../shared/contracts.ts'
 import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/claudeAgent.ts'
 import { CodexExecProvider } from './providers/codexExec.ts'
+import { InkError, runInkProgram } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
 
 export const DEFAULT_PORT = 8787
@@ -56,6 +57,9 @@ export type Mode = Status['mode']
 export type Selection = { provider: BoardProvider | null; status: Status }
 
 /** Choose the provider from the server environment. Live never falls back to the fixture. */
+const hasProgram = (p: unknown): boolean =>
+  typeof p === 'object' && p !== null && typeof (p as { program?: unknown }).program === 'string' && !!(p as { program: string }).program.trim()
+
 export function selectProvider(env: Env = process.env): Selection {
   const which = (env.BOARD_PROVIDER ?? 'fixture').trim().toLowerCase() || 'fixture'
   if (which === 'fixture') {
@@ -499,10 +503,31 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       const aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(new BoardError('CANCELLED')), { once: true })
       })
-      const pending = provider.propose(ask, controller.signal, devOn ? trace : undefined)
-      pending.catch(() => {})
       aborted.catch(() => {})
-      const rawProposal = await Promise.race([pending, aborted])
+      const proposeOnce = (input: AskRequest) => {
+        const pending = provider.propose(input, controller.signal, devOn ? trace : undefined)
+        pending.catch(() => {})
+        return Promise.race([pending, aborted])
+      }
+      let rawProposal = await proposeOnce(ask)
+      // An Ink program runs here and becomes an ordinary drawing. A failing program gets one retry
+      // with the error, the way a person would fix a typo.
+      for (let attempt = 0; hasProgram(rawProposal); attempt++) {
+        const program = (rawProposal as { program: string }).program
+        try {
+          const drawing = await runInkProgram(program)
+          trace('tool', `Ran Ink program (${program.length} chars) → ${drawing.shapes.length} shapes`)
+          const { program: _p, ...rest } = rawProposal as Record<string, unknown>
+          void _p
+          rawProposal = { ...rest, drawing } as unknown as typeof rawProposal
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          trace('error', `Ink program failed: ${msg}\n${program}`)
+          if (attempt > 0 || clientGone || timedOut || !(err instanceof InkError)) throw new BoardError('INVALID_PROPOSAL')
+          stats.providerCalls++
+          rawProposal = await proposeOnce({ ...ask, repair: `Your previous answer's Ink program failed with: ${msg}. Here it is:\n${program.slice(0, 4000)}` })
+        }
+      }
 
       if (clientGone) return finish('CANCELLED')
       if (timedOut) {
