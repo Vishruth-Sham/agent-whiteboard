@@ -6,7 +6,10 @@ import {
   CodexExecProvider,
   buildCodexEnv,
   dropNulls,
+  APP_CODEX_BIN,
+  codexBin,
   hintFromOutput,
+  readCodexChoice,
   strictSchema,
   type RunFn,
 } from '../../../server/providers/codexExec.ts'
@@ -33,7 +36,7 @@ function fakeRun(reply: string | null, code = 0, stderr = '') {
 describe('CodexExecProvider', () => {
   it('runs codex exec headless and locked down, and returns the Proposal', async () => {
     const f = fakeRun(JSON.stringify(EXAMPLE_PROPOSAL))
-    const p = new CodexExecProvider({ run: f.run, env: { PATH: '/bin', SECRET_THING: 'x', BOARD_MODEL: 'gpt-x' } })
+    const p = new CodexExecProvider({ run: f.run, env: { PATH: '/bin', SECRET_THING: 'x', BOARD_MODEL: 'gpt-x', CODEX_HOME: '/nonexistent' } })
     const out = await p.propose(req(), new AbortController().signal)
     expect(out).toEqual(EXAMPLE_PROPOSAL)
     const { args, stdin, env, cwd } = f.calls[0]!
@@ -46,7 +49,7 @@ describe('CodexExecProvider', () => {
     expect(f.seen.images).toEqual([true])
     expect(stdin.startsWith(SYSTEM_PROMPT)).toBe(true)
     expect(stdin).not.toContain('base64')
-    expect(env).toEqual({ PATH: '/bin' })
+    expect(env).toEqual({ PATH: '/bin', CODEX_HOME: '/nonexistent' })
     expect(existsSync(cwd)).toBe(false) // temp dir removed
   })
 
@@ -93,6 +96,11 @@ describe('CodexExecProvider', () => {
     expect(buildCodexEnv({ OPENAI_API_KEY: 'k', CODEX_HOME: '/c', OTHER: 'x' })).toEqual({ OPENAI_API_KEY: 'k', CODEX_HOME: '/c' })
     expect(dropNulls({ a: null, b: [{ c: null, d: 1 }] })).toEqual({ b: [{ d: 1 }] })
     expect(hintFromOutput('nothing relevant')).toBeNull()
+    expect(readCodexChoice('model = "m1"\nmodel_reasoning_effort = "high"\n[profiles.x]\nmodel = "m2"\n')).toEqual({ model: 'm1', effort: 'high' })
+    expect(readCodexChoice('[a]\nmodel = "m2"')).toEqual({ model: undefined, effort: undefined })
+    expect(codexBin({ CODEX_BIN: '/x/codex' })).toBe('/x/codex')
+    expect(codexBin({}, () => true)).toBe(APP_CODEX_BIN)
+    expect(codexBin({}, () => false)).toBe('codex')
     expect(strictSchema({ type: 'object', properties: { a: { type: 'string' } } })).toEqual({
       type: 'object',
       properties: { a: { anyOf: [{ type: 'string' }, { type: 'null' }] } },

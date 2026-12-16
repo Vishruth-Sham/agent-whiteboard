@@ -9,8 +9,9 @@
  * prompt tells the model it has no tools. The reply is still only ever a Proposal.
  */
 import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BoardError, type AskRequest, type BoardProvider, type Proposal } from '../../shared/contracts.ts'
 import { PROPOSAL_JSON_SCHEMA, SYSTEM_PROMPT, buildUserContent } from '../prompt.ts'
@@ -22,7 +23,7 @@ export type RunResult = { code: number | null; stdout: string; stderr: string }
 /** Runs `codex` with the given args, stdin and env. Injectable for contract tests. */
 export type RunFn = (
   args: string[],
-  opts: { stdin: string; env: Record<string, string>; cwd: string; signal: AbortSignal },
+  opts: { bin: string; stdin: string; env: Record<string, string>; cwd: string; signal: AbortSignal },
 ) => Promise<RunResult>
 
 /** Variables the subprocess may inherit. */
@@ -84,6 +85,36 @@ export function dropNulls(value: unknown): unknown {
   return out
 }
 
+/** The CLI bundled with the ChatGPT desktop app, which is newer than most standalone installs. */
+export const APP_CODEX_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+
+/** CODEX_BIN, else the ChatGPT app's bundled CLI when present, else `codex` on PATH. */
+export function codexBin(env: Env, exists: (p: string) => boolean = existsSync): string {
+  const set = env.CODEX_BIN?.trim()
+  if (set) return set
+  return exists(APP_CODEX_BIN) ? APP_CODEX_BIN : 'codex'
+}
+
+/**
+ * The run ignores the user's Codex config (no MCP servers, plugins or hooks), so the model
+ * and reasoning effort chosen there are read from its top-level keys and passed explicitly.
+ * BOARD_MODEL / BOARD_REASONING_EFFORT override them.
+ */
+export function readCodexChoice(toml: string): { model?: string; effort?: string } {
+  const top = toml.split(/^\s*\[/m)[0] ?? ''
+  const get = (key: string) => new RegExp(`^\\s*${key}\\s*=\\s*"([^"]+)"`, 'm').exec(top)?.[1]
+  return { model: get('model'), effort: get('model_reasoning_effort') }
+}
+
+function userCodexChoice(env: Env): { model?: string; effort?: string } {
+  try {
+    const home = env.CODEX_HOME?.trim() || join(env.HOME?.trim() || homedir(), '.codex')
+    return readCodexChoice(readFileSync(join(home, 'config.toml'), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
 type ErrorHint = 'AUTH' | 'RATE_LIMIT' | null
 
 /** Classify CLI output by its text without ever passing the text on. */
@@ -93,9 +124,9 @@ export function hintFromOutput(text: string): ErrorHint {
   return null
 }
 
-const defaultRun: RunFn = (args, { stdin, env, cwd, signal }) =>
+const defaultRun: RunFn = (args, { bin, stdin, env, cwd, signal }) =>
   new Promise((resolve, reject) => {
-    const child = spawn('codex', args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], signal })
+    const child = spawn(bin, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], signal })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
@@ -139,7 +170,9 @@ export class CodexExecProvider implements BoardProvider {
         images.push(p)
       }
 
-      const model = this.env.BOARD_MODEL?.trim()
+      const chosen = userCodexChoice(this.env)
+      const model = this.env.BOARD_MODEL?.trim() || chosen.model
+      const effort = this.env.BOARD_REASONING_EFFORT?.trim() || chosen.effort
       const args = [
         'exec',
         '--ephemeral',
@@ -157,6 +190,7 @@ export class CodexExecProvider implements BoardProvider {
         '-o',
         outPath,
         ...(model ? ['-m', model] : []),
+        ...(effort && /^[a-z]+$/.test(effort) ? ['-c', `model_reasoning_effort="${effort}"`] : []),
         ...images.flatMap((p) => ['-i', p]),
         '-',
       ]
@@ -164,7 +198,7 @@ export class CodexExecProvider implements BoardProvider {
 
       let res: RunResult
       try {
-        res = await this.run(args, { stdin, env: buildCodexEnv(this.env), cwd, signal })
+        res = await this.run(args, { bin: codexBin(this.env), stdin, env: buildCodexEnv(this.env), cwd, signal })
       } catch (err) {
         if (signal.aborted) throw new BoardError('CANCELLED')
         if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') throw new BoardError('NOT_CONFIGURED')

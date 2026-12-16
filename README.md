@@ -131,7 +131,10 @@ first time, and Chrome sends the audio to its speech service).
 using the Codex CLI's own login (`codex login`, or `OPENAI_API_KEY`). Each run is ephemeral, in an
 empty temp directory, with a read-only sandbox, user config and rules ignored, and the reply
 constrained by `--output-schema`. The Codex CLI cannot be started with zero tools, so its shell
-exists but is sandboxed read-only in that empty directory. `BOARD_MODEL` maps to `-m`.
+exists but is sandboxed read-only in that empty directory. The model and reasoning effort come from
+the top of `~/.codex/config.toml` (override with `BOARD_MODEL` / `BOARD_REASONING_EFFORT`). The CLI
+bundled with the ChatGPT desktop app is preferred when installed, since it can reach newer models;
+set `CODEX_BIN` to use another.
 
 **How the adapter is locked down** (`server/providers/claudeAgent.ts`): built-in tools disabled, no
 settings sources, MCP servers, plugins, hooks, skills or sub-agents, an empty temporary working and
