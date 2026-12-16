@@ -4,15 +4,16 @@
  * synchronous transaction for the whole contribution. A cancelled, failed or
  * stale run never touches the board.
  */
-import { AskResponseSchema, ApiErrorSchema, BoardError, ERROR_COPY, checkProposal, type AskRequest, type Edit, type ErrorCode, type Status, StatusSchema } from '../../shared/contracts.ts'
-import { create, move, remove, setArrowLabel, setText, type Change } from '../board/commands.ts'
+import { AskResponseSchema, ApiErrorSchema, BoardError, ERROR_COPY, checkProposal, type AskRequest, type Edit, type Proposal, type ErrorCode, type Status, StatusSchema } from '../../shared/contracts.ts'
+import { create, draft, move, remove, setArrowLabel, setText, type Change, type ItemDraft } from '../board/commands.ts'
 import { boundsOf, intersects, pad, union } from '../board/geometry.ts'
 import { AGENT, newId, type Board, type Id, type Rect } from '../board/types.ts'
 import { commit, commitEditing, editingRect, env, fitIds, hooks, previousSource } from '../editor/actions.ts'
 import { parseCommand, runCommand } from '../editor/commands.ts'
 import { getState, notify, setState, subscribe, viewportWorld, type NoticeAction } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
-import { freeRegions, isFree, layoutProposal, linkArrow } from './layout.ts'
+import { drawingDrafts, draftsBounds, shiftDraft } from './drawing.ts'
+import { findPlacement, freeRegions, isFree, layoutProposal, linkArrow, placeAt } from './layout.ts'
 import { resolveFocus, type Focus } from './focus.ts'
 import { buildRequest } from './snapshot.ts'
 
@@ -80,6 +81,24 @@ function extrasFor(board: Board, focus: Focus): NonNullable<Parameters<typeof bu
     freeSpace: freeRegions(board, env.measurer, view, focus.focusBounds, { reserved: typing ? [typing] : [] }),
     conversation: conversationFor(board.id).map((t) => ({ ...t, ids: t.ids.filter((id) => board.items[id]).slice(0, 60) })),
   }
+}
+
+/**
+ * A world drawing lands where it was drawn. A local one is placed as a unit: at the model's chosen
+ * spot when it is free (and no blocks claimed that spot), else in free space next to the anchor.
+ */
+function placeDrawing(p: Proposal, board: Board, blocks: ItemDraft[], view: Rect, typing: Rect | null): ItemDraft[] {
+  if (!p.drawing) return []
+  const raw = drawingDrafts(p.drawing)
+  if (p.drawing.space === 'world') return raw
+  const b = draftsBounds(raw, env.measurer)
+  if (!b) return []
+  const withBlocks: Board = { ...board, items: { ...board.items }, order: [...board.order] }
+  for (const d of blocks) { withBlocks.items[d.id] = draft(d); withBlocks.order.push(d.id) }
+  const input = { board: withBlocks, anchorId: board.items[p.anchorId] ? p.anchorId : (blocks[0]?.id ?? p.anchorId), side: p.side, viewport: view, measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) }
+  const size = { w: b.w, h: b.h }
+  const spot = (p.at && !p.blocks.length ? placeAt(size, p.at, input) : null) ?? findPlacement(size, input)
+  return raw.map((d) => shiftDraft(d, spot.origin.x - b.x, spot.origin.y - b.y))
 }
 
 /** Turn the model's edits into board changes, applied in order on a working copy. */
@@ -274,7 +293,7 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     const check = checkProposal(env1.data.proposal, new Set(req.objects.map((o) => o.id)))
     if (!check.ok) throw new BoardError('INVALID_PROPOSAL', true)
     const proposal = check.proposal
-    const depends = [proposal.anchorId, ...(proposal.edits ?? []).map((e) => e.id), ...proposal.links.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))]
+    const depends = [proposal.anchorId, ...(proposal.edits ?? []).map((e) => e.id), ...(proposal.drawing?.shapes ?? []).flatMap((sh) => (sh.type === 'arrow' ? [sh.fromId, sh.toId].filter((x): x is string => !!x) : [])), ...proposal.links.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))]
 
     // Never apply over an active gesture; wait, then re-check everything.
     await waitForIdleGesture(runId)
@@ -300,14 +319,15 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     const laid = proposal.blocks.length
       ? layoutProposal({ ...proposal, links: proposal.links.filter((l) => !isBridge(l)) }, { board: edited, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
       : null
-    const newIds = [...(laid?.items.map((d) => d.id) ?? []), ...bridges.map((d) => d.id)]
+    const drawn = placeDrawing(proposal, edited, laid?.items ?? [], viewportWorld(live), typing)
+    const newIds = [...(laid?.items.map((d) => d.id) ?? []), ...bridges.map((d) => d.id), ...drawn.map((d) => d.id)]
     // A follow-up that only edits keeps pointing at the surviving part of the earlier answer.
     const prev = live.board.lastApplied?.addedIds ?? []
     const addedIds = newIds.length ? newIds : [...new Set([...touched, ...prev])].filter((id) => edited.items[id])
-    const tx = commit([...editChanges, ...create([...(laid?.items ?? []), ...bridges])], { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
+    const tx = commit([...editChanges, ...create([...(laid?.items ?? []), ...bridges, ...drawn])], { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
     if (!tx) throw new BoardError('INVALID_PROPOSAL', true)
     const asked = req.objects.filter((o) => req.focus.primaryIds.includes(o.id)).map((o) => o.source ?? `(${o.kind})`).join(' | ')
-    const answered = [...proposal.blocks.map((b) => b.content), ...(proposal.edits ?? []).map((e) => (e.op === 'update' ? `changed ${e.id} to "${e.content}"` : `${e.op === 'delete' ? 'deleted' : 'moved'} ${e.id}`))].join(' / ')
+    const answered = [...proposal.blocks.map((b) => b.content), ...(proposal.drawing?.shapes ?? []).flatMap((sh) => (sh.type === 'text' ? [sh.content] : sh.type === 'plot' ? [`plot of ${sh.fn}`] : [])), ...(proposal.drawing ? [`(drawing of ${proposal.drawing.shapes.length} shapes)`] : []), ...(proposal.edits ?? []).map((e) => (e.op === 'update' ? `changed ${e.id} to "${e.content}"` : `${e.op === 'delete' ? 'deleted' : 'moved'} ${e.id}`))].join(' / ')
     remember(board.id, { asked: asked.slice(0, 1000), answered: answered.slice(0, 2000), ids: addedIds.slice(0, 60) })
     completed.push(runId)
     if (completed.length > 50) completed.shift()
@@ -320,7 +340,7 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     const offscreen = shown.length > 0 && !intersects(pad(resultBounds, -Math.min(resultBounds.w, resultBounds.h) * 0.3), viewportWorld(after))
     const summary = proposal.blocks.slice().sort((a, b) => a.row - b.row || a.col - b.col)[0]?.content ?? ''
     const nEdits = proposal.edits?.length ?? 0
-    const what = [proposal.blocks.length ? (proposal.blocks.length === 1 ? 'added a note' : `added ${proposal.blocks.length} notes`) : '', nEdits ? `changed ${nEdits} object${nEdits === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
+    const what = [proposal.blocks.length ? (proposal.blocks.length === 1 ? 'added a note' : `added ${proposal.blocks.length} notes`) : '', drawn.length ? 'drew on the board' : '', nEdits ? `changed ${nEdits} object${nEdits === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')
     setState({
       presence: { actorId: AGENT, worldPoint: { x: firstBounds.x - 8 / after.camera.zoom, y: firstBounds.y + 6 / after.camera.zoom }, phase: 'placing', runId, ...(firstId ? { targetId: firstId } : {}), label },
       highlightIds: shown,

@@ -137,6 +137,16 @@ connections" edits the diagram in place instead of drawing a second one. The las
 and answers on the board are sent as conversation context, and a typed follow-up includes the
 previous answer while it is on screen. One ⌘Z undoes a whole answer, edits included.
 
+### Freeform drawing
+
+Answers are not limited to boxes and arrows. The model can return a `drawing`: paths (straight or
+smooth curves, open or closed, filled), rectangles, ellipses, arrows, free text and maths, and
+`plot` shapes that draw axes and the curve of a function such as `sin(x)/x` (evaluated by a small
+safe parser in `shared/mathexpr.ts`, never `eval`). A `local` drawing is laid out on its own canvas
+and placed in free space as one group; a `world` drawing uses board coordinates so it can circle,
+underline or point at things already on the board. The prompt tells the model to pick the form that
+fits the question and to keep flowcharts for actual pipelines.
+
 ### Developer panel
 
 Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the

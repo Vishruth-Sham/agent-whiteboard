@@ -51,7 +51,7 @@ export function itemSvg(it: Item, board: Board, m: Measurer): string {
   const stroke = `stroke="${s.ink}" stroke-width="${n(s.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"`
   switch (it.kind) {
     case 'ink':
-      return `<path d="${inkPath(it.points)}" fill="none" ${stroke}/>`
+      return `<path d="${inkPath(it.points)}" fill="${s.fill ?? 'none'}" ${stroke}/>`
     case 'rect':
       return `<rect x="${n(it.box.x)}" y="${n(it.box.y)}" width="${n(it.box.w)}" height="${n(it.box.h)}" rx="6" fill="${s.fill ?? 'none'}" ${stroke}/>`
     case 'ellipse':

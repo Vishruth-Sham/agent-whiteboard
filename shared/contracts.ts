@@ -3,6 +3,7 @@
  * Runtime validators are the single source of truth; types are inferred.
  */
 import { z } from 'zod'
+import { parseExpr } from './mathexpr.ts'
 
 export const PROTOCOL = 1 as const
 
@@ -157,6 +158,74 @@ export const LinkSchema = z.strictObject({
 })
 export type Link = z.infer<typeof LinkSchema>
 
+// ---- freeform drawing ------------------------------------------------------------
+export const DRAW_COLORS = ['blue', 'red', 'green', 'orange', 'purple', 'gray', 'black'] as const
+const ColorSchema = z.enum(DRAW_COLORS)
+const coord = z.number().finite().min(-20_000).max(20_000)
+const size = z.number().finite().gt(0).max(4000)
+const XY = z.strictObject({ x: coord, y: coord })
+export const ShapeSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('path'),
+    /** Flat list x1,y1,x2,y2,... */
+    points: z.array(coord).min(4).max(600),
+    smooth: z.boolean().optional(),
+    closed: z.boolean().optional(),
+    dashed: z.boolean().optional(),
+    width: z.number().finite().min(0.5).max(12).optional(),
+    color: ColorSchema.optional(),
+    fill: ColorSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('rect'), x: coord, y: coord, w: size, h: size, color: ColorSchema.optional(), fill: ColorSchema.optional(), width: z.number().finite().min(0.5).max(12).optional() }),
+  z.strictObject({ type: z.literal('ellipse'), x: coord, y: coord, w: size, h: size, color: ColorSchema.optional(), fill: ColorSchema.optional(), width: z.number().finite().min(0.5).max(12).optional() }),
+  z.strictObject({
+    type: z.literal('arrow'),
+    from: XY,
+    to: XY,
+    /** Optional: attach an end to an existing object in SCENE (world-space drawings only). */
+    fromId: IdSchema.optional(),
+    toId: IdSchema.optional(),
+    head: z.enum(['arrow', 'none']).optional(),
+    dashed: z.boolean().optional(),
+    label: z.string().max(LIMITS.labelChars).optional(),
+    color: ColorSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('text'),
+    x: coord,
+    y: coord,
+    content: z.string().min(1).max(LIMITS.blockChars),
+    math: z.boolean().optional(),
+    size: z.enum(['small', 'normal', 'large']).optional(),
+    color: ColorSchema.optional(),
+    /** Wrap width; default 280. */
+    width: z.number().finite().min(40).max(1200).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plot'),
+    x: coord,
+    y: coord,
+    w: size,
+    h: size,
+    /** f(x) in plain math: numbers, x, + - * / ^, sin cos tan exp log ln sqrt abs sigmoid relu, pi, e. */
+    fn: z.string().min(1).max(200),
+    xMin: z.number().finite(),
+    xMax: z.number().finite(),
+    yMin: z.number().finite().optional(),
+    yMax: z.number().finite().optional(),
+    xLabel: z.string().max(LIMITS.labelChars).optional(),
+    yLabel: z.string().max(LIMITS.labelChars).optional(),
+    color: ColorSchema.optional(),
+  }),
+])
+export type Shape = z.infer<typeof ShapeSchema>
+export const DrawingSchema = z.strictObject({
+  /** local: coordinates on the drawing's own canvas, placed by the board in free space (see "at"). world: exact board coordinates, for marking up existing objects. */
+  space: z.enum(['local', 'world']),
+  shapes: z.array(ShapeSchema).min(1).max(80),
+})
+export type Drawing = z.infer<typeof DrawingSchema>
+
 /** A change to something already on the board, by its scene ID. One ⌘Z undoes the whole answer. */
 export const EditSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('delete'), id: IdSchema }),
@@ -174,6 +243,8 @@ export const ProposalSchema = z.strictObject({
   links: z.array(LinkSchema).max(LIMITS.links),
   /** Changes to existing objects: used for follow-ups like "remove the residual connections". */
   edits: z.array(EditSchema).max(40).optional(),
+  /** Freeform drawing: sketches, curves, plots, shapes and free text, instead of a block layout. */
+  drawing: DrawingSchema.optional(),
   /** Optional world position for the top-left of the answer. The board keeps it if the space is free, else moves it to the nearest free spot. */
   at: PointSchema.optional(),
 })
@@ -274,7 +345,35 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
   const asked = p.edits?.length ?? 0
   const edits = (p.edits ?? []).filter((e) => contextIds.has(e.id))
   if (p.edits) p.edits = edits
-  if (!p.blocks.length && !edits.length) return { ok: false, reason: asked ? 'unresolved edit' : 'empty' }
+  if (!p.blocks.length && !edits.length && !p.drawing) return { ok: false, reason: asked ? 'unresolved edit' : 'empty' }
+  if (p.drawing) {
+    let points = 0
+    let drawChars = 0
+    for (const sh of p.drawing.shapes) {
+      if (sh.type === 'path') {
+        if (sh.points.length % 2) return { ok: false, reason: 'odd path' }
+        points += sh.points.length / 2
+      }
+      if (sh.type === 'text') {
+        if (UNSAFE_MARKUP.test(sh.content)) return { ok: false, reason: 'unsafe markup' }
+        drawChars += sh.content.length
+      }
+      if ((sh.type === 'arrow' || sh.type === 'plot') && [sh.type === 'arrow' ? sh.label : sh.xLabel, sh.type === 'plot' ? sh.yLabel : ''].some((t) => t && UNSAFE_MARKUP.test(t))) return { ok: false, reason: 'unsafe markup' }
+      if (sh.type === 'arrow') {
+        for (const id of [sh.fromId, sh.toId]) if (id && (p.drawing.space !== 'world' || !contextIds.has(id))) return { ok: false, reason: 'unresolved item' }
+      }
+      if (sh.type === 'plot') {
+        if (!(sh.xMax > sh.xMin) || (sh.yMin !== undefined && sh.yMax !== undefined && !(sh.yMax > sh.yMin))) return { ok: false, reason: 'plot range' }
+        try {
+          parseExpr(sh.fn)
+        } catch {
+          return { ok: false, reason: 'plot fn' }
+        }
+      }
+    }
+    if (points > 3000) return { ok: false, reason: 'too many points' }
+    if (drawChars > LIMITS.outputChars) return { ok: false, reason: 'too long' }
+  }
   const edited = new Set<string>()
   for (const e of edits) {
     if (edited.has(e.id)) return { ok: false, reason: 'duplicate edit' }

@@ -81,11 +81,18 @@ when something changes. Distinguish a common choice from a requirement.
 Never invent facts about this drawing, observed metrics or sources.
 Never provide private reasoning traces.
 
-Compose the smallest useful addition. One block is fine. Prefer 2–6
-blocks for a derivation. Use text for a direct answer, math for a formula,
-boxes for actual entities and labelled links for meaningful relationships.
-Use short words on arrows. Put two alternatives in adjacent columns with
-corresponding steps aligned. Choose an anchor from the supplied objects.
+Choose the form that fits the question, like a good teacher at a
+whiteboard. Most answers are a sentence or an equation: use blocks.
+When a picture explains it better, draw it freely with "drawing":
+sketch the curve, the triangle, the vectors, the number line, the
+circuit, the forces on the block, the probability tree, the graph of the
+function, the shape of the data; circle or underline what matters, label
+parts with free text, point with arrows. Do not turn everything into a
+flowchart. Use boxes and arrows only when the content really is a set of
+entities and steps, such as a pipeline or an architecture. Mix freely: a
+drawing with a few text labels is usually better than a chain of boxes.
+Compose the smallest useful addition. Use short words on arrows. Put two
+alternatives side by side. Choose an anchor from the supplied objects.
 Keep the user's marks intact unless they ask you to change them.
 When the person asks to change something already on the board (remove,
 rename, fix, move, simplify a diagram you drew), edit it in place with
@@ -106,6 +113,9 @@ const FORMAT_RULES = `Output rules, enforced by a strict validator. Any violatio
 - Never use \\href, \\url, \\includegraphics, \\input, \\def, \\newcommand or the \\html… commands.
 - A link end is "new:<block key>" or "item:<scene object ID>". At least one end of each link is a new block, except rewiring links that come with edits. No link from a block to itself, no repeated link. Use at most ${LIMITS.links} links, and only where the relationship matters.
 - intent "clarify" means exactly one block of role "question" and at most two links.
+- "drawing" is a freeform sketch: {"space": "local" | "world", "shapes": [...]}. Shapes: {"type":"path","points":[x1,y1,x2,y2,...],"smooth":true for curves,"closed":..,"dashed":..,"fill":..}, {"type":"rect"|"ellipse","x","y","w","h","fill":..}, {"type":"arrow","from":{"x","y"},"to":{"x","y"},"head":"arrow"|"none","label":..,"dashed":..}, {"type":"text","x","y","content","math":true for LaTeX,"size":"small"|"normal"|"large"}, {"type":"plot","x","y","w","h","fn":"sin(x)/x","xMin","xMax","yMin","yMax","xLabel","yLabel"} which draws axes and the curve of f(x) for you. Colors: blue (default), red, green, orange, purple, gray, black; use them to separate ideas, not to decorate. A smooth path needs only a few control points. y grows downward.
+- "space": "local" draws on your own canvas with (0,0) at its top-left; the board places it as one piece in free space (at "at" if given and free). Use it for new pictures. "world" uses board coordinates exactly, read from the grid in the image; use it only to mark up existing objects: circle a term, underline a step, point an arrow at a mark (an arrow may attach to an object with "fromId"/"toId"). Keep world drawings tight around what they mark.
+- Text in a drawing is placed at its top-left (x, y), about 10 units per character wide at normal size and 26 units tall per line.
 - "edits" changes objects already in SCENE, by ID: {"op":"delete","id":..}, {"op":"update","id":..,"content":..} (new text for a text, or a new label for an arrow), {"op":"move","id":..,"dx":..,"dy":..} (world units). Deleting a box also deletes arrows attached to it. Use edits for follow-ups such as "remove the residual connections" or "rename this to X": delete or update the existing objects rather than redrawing everything. "blocks" may then be empty. When you delete something in the middle of a chain, reconnect what remains with a link from "item:<id>" to "item:<id>" (allowed only together with edits). Never touch objects the request is not about.
 - Placement: the board puts your blocks next to the anchor on the side you name. To choose the spot yourself, add "at": {"x": .., "y": ..}, the world position of the top-left corner of your whole answer. Pick it inside one of the FREE SPACE rectangles, close to what it explains, leaving about 40 units of margin from other objects. Lay out to match the drawing: next to the mark it answers, below a list it continues, beside the alternative it compares. Each block is roughly 380 units wide and 40 units tall per line of text; a grid row adds about 60 units, a column about 420. The board keeps your spot if your answer fits there without overlapping anything, otherwise it moves it to the nearest free place.
 
