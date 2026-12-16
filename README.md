@@ -118,6 +118,15 @@ BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev
 With `BOARD_PROVIDER=claude` and no credentials, the status chip reads **Unavailable** and Ask says
 so. A live failure never falls back to a Demo answer.
 
+### Developer panel
+
+Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the
+model is doing and every error: the question sent, the model's thinking (reasoning summaries, when
+the model emits them), its raw answer, any tool use, token counts, server errors with the
+provider's own message, and browser errors. `npm run dev` turns the server side on (`BOARD_DEV=1`);
+set `BOARD_DEV=0` to turn it off. Without it the panel shows browser errors only. The stream is
+served on the loopback bridge at `/api/dev/events` and is never enabled in `preview`.
+
 ### Speak to ask
 
 Hold **M** on the board, speak, and release to ask. The words are written on the board under the
@@ -131,8 +140,9 @@ first time, and Chrome sends the audio to its speech service).
 using the Codex CLI's own login (`codex login`, or `OPENAI_API_KEY`). Each run is ephemeral, in an
 empty temp directory, with a read-only sandbox, user config and rules ignored, and the reply
 constrained by `--output-schema`. The Codex CLI cannot be started with zero tools, so its shell
-exists but is sandboxed read-only in that empty directory. The model and reasoning effort come from
-the top of `~/.codex/config.toml` (override with `BOARD_MODEL` / `BOARD_REASONING_EFFORT`). The CLI
+exists but is sandboxed read-only in that empty directory. The model comes from the top of
+`~/.codex/config.toml` (override with `BOARD_MODEL`); reasoning effort is `medium` unless
+`BOARD_REASONING_EFFORT` says otherwise. The CLI
 bundled with the ChatGPT desktop app is preferred when installed, since it can reach newer models;
 set `CODEX_BIN` to use another.
 

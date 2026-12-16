@@ -9,6 +9,7 @@ import { bumpFonts, getFontVersion, onFontsChanged } from './render/measure.ts'
 import { getMeta, loadCurrent, setMeta } from './storage/db.ts'
 import { BoardView } from './ui/BoardView.tsx'
 import { Dialogs } from './ui/Dialogs.tsx'
+import { DevPanel, startDevCapture } from './ui/DevPanel.tsx'
 import { DocMenu, Hint, InvokePanel, Listening, NoticeBar, Toolbar, ZoomPanel } from './ui/Panels.tsx'
 
 async function boot(): Promise<void> {
@@ -34,6 +35,7 @@ async function boot(): Promise<void> {
 export function App() {
   const announce = useEditor((s) => s.announce)
   useEffect(() => {
+    startDevCapture()
     void boot()
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
@@ -74,6 +76,7 @@ export function App() {
       <Listening />
       <NoticeBar />
       <Dialogs />
+      <DevPanel />
       <div className="sr-only" aria-live="polite" data-testid="announce">{announce}</div>
     </>
   )

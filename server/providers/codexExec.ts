@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BoardError, type AskRequest, type BoardProvider, type Proposal } from '../../shared/contracts.ts'
+import { BoardError, type AskRequest, type BoardProvider, type Proposal, type Trace } from '../../shared/contracts.ts'
 import { PROPOSAL_JSON_SCHEMA, SYSTEM_PROMPT, buildUserContent } from '../prompt.ts'
 import { parseStrictJsonObject, type Env } from './claudeAgent.ts'
 
@@ -23,8 +23,31 @@ export type RunResult = { code: number | null; stdout: string; stderr: string }
 /** Runs `codex` with the given args, stdin and env. Injectable for contract tests. */
 export type RunFn = (
   args: string[],
-  opts: { bin: string; stdin: string; env: Record<string, string>; cwd: string; signal: AbortSignal },
+  opts: { bin: string; stdin: string; env: Record<string, string>; cwd: string; signal: AbortSignal; onLine?: (line: string) => void },
 ) => Promise<RunResult>
+
+/** Turn one `codex exec --json` event line into a dev-panel trace entry. */
+export function traceCodexEvent(line: string, trace: Trace): void {
+  let ev: { type?: string; item?: Record<string, unknown>; message?: string; error?: { message?: string } }
+  try {
+    ev = JSON.parse(line)
+  } catch {
+    return
+  }
+  const item = ev.item
+  if (ev.type === 'item.completed' && item) {
+    const text = typeof item.text === 'string' ? item.text : ''
+    if (item.type === 'reasoning' && text) trace('thinking', text)
+    else if (item.type === 'agent_message' && text) trace('answer', text)
+    else if (item.type === 'command_execution') trace('tool', `Ran: ${String(item.command ?? '')}\n${String(item.aggregated_output ?? '').slice(0, 2000)}`)
+    else if (item.type === 'error') trace('error', String(item.message ?? text))
+    else if (item.type) trace('tool', `${String(item.type)}: ${JSON.stringify(item).slice(0, 1000)}`)
+  } else if (ev.type === 'turn.completed') {
+    trace('info', `Tokens: ${JSON.stringify((ev as { usage?: unknown }).usage ?? {})}`)
+  } else if (ev.type === 'error' || ev.type === 'turn.failed') {
+    trace('error', ev.message ?? ev.error?.message ?? line)
+  }
+}
 
 /** Variables the subprocess may inherit. */
 const ENV_KEYS = [
@@ -85,6 +108,9 @@ export function dropNulls(value: unknown): unknown {
   return out
 }
 
+/** Board answers are short: medium keeps them quick. Override with BOARD_REASONING_EFFORT. */
+export const DEFAULT_REASONING_EFFORT = 'medium'
+
 /** The CLI bundled with the ChatGPT desktop app, which is newer than most standalone installs. */
 export const APP_CODEX_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
 
@@ -124,12 +150,24 @@ export function hintFromOutput(text: string): ErrorHint {
   return null
 }
 
-const defaultRun: RunFn = (args, { bin, stdin, env, cwd, signal }) =>
+const defaultRun: RunFn = (args, { bin, stdin, env, cwd, signal, onLine }) =>
   new Promise((resolve, reject) => {
     const child = spawn(bin, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], signal })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
+    let pending = ''
+    child.stdout.on('data', (d: Buffer) => {
+      const chunk = d.toString()
+      stdout += chunk
+      if (!onLine) return
+      pending += chunk
+      let nl: number
+      while ((nl = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, nl).trim()
+        pending = pending.slice(nl + 1)
+        if (line) onLine(line)
+      }
+    })
     child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
     child.on('error', reject)
     child.on('close', (code) => resolve({ code, stdout, stderr }))
@@ -149,7 +187,7 @@ export class CodexExecProvider implements BoardProvider {
     this.env = opts.env ?? process.env
   }
 
-  async propose(input: AskRequest, signal: AbortSignal): Promise<Proposal> {
+  async propose(input: AskRequest, signal: AbortSignal, trace?: Trace): Promise<Proposal> {
     if (signal.aborted) throw new BoardError('CANCELLED')
     const root = await mkdtemp(join(tmpdir(), 'board-codex-'))
     const cwd = join(root, 'cwd')
@@ -172,7 +210,7 @@ export class CodexExecProvider implements BoardProvider {
 
       const chosen = userCodexChoice(this.env)
       const model = this.env.BOARD_MODEL?.trim() || chosen.model
-      const effort = this.env.BOARD_REASONING_EFFORT?.trim() || chosen.effort
+      const effort = this.env.BOARD_REASONING_EFFORT?.trim() || DEFAULT_REASONING_EFFORT
       const args = [
         'exec',
         '--ephemeral',
@@ -183,6 +221,9 @@ export class CodexExecProvider implements BoardProvider {
         'read-only',
         '--color',
         'never',
+        '--json',
+        '-c',
+        'model_reasoning_summary="detailed"',
         '-C',
         cwd,
         '--output-schema',
@@ -196,24 +237,42 @@ export class CodexExecProvider implements BoardProvider {
       ]
       const stdin = `${SYSTEM_PROMPT}\n\nYou have no tools here: do not run commands or read files. Answer from this message and the attached images only.\n\n${text}`
 
+      trace?.('info', `Running ${codexBin(this.env)} with model ${model ?? '(CLI default)'}${effort ? `, reasoning ${effort}` : ''}.`)
       let res: RunResult
       try {
-        res = await this.run(args, { bin: codexBin(this.env), stdin, env: buildCodexEnv(this.env), cwd, signal })
+        res = await this.run(args, {
+          bin: codexBin(this.env),
+          stdin,
+          env: buildCodexEnv(this.env),
+          cwd,
+          signal,
+          ...(trace ? { onLine: (line: string) => traceCodexEvent(line, trace) } : {}),
+        })
       } catch (err) {
         if (signal.aborted) throw new BoardError('CANCELLED')
+        trace?.('error', `Could not start Codex: ${err instanceof Error ? err.message : String(err)}`)
         if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') throw new BoardError('NOT_CONFIGURED')
         throw new BoardError('PROVIDER', true)
       }
       if (signal.aborted) throw new BoardError('CANCELLED')
       if (res.code !== 0) {
+        trace?.('error', `Codex exited with code ${res.code}.\n${res.stderr.split('\n').filter((l) => l.trim()).slice(-15).join('\n')}`)
         const hint = hintFromOutput(`${res.stderr}\n${res.stdout}`)
         if (hint === 'AUTH') throw new BoardError('AUTH', false)
         if (hint === 'RATE_LIMIT') throw new BoardError('RATE_LIMIT', true)
         throw new BoardError('PROVIDER', true)
       }
       const last = await readFile(outPath, 'utf8').catch(() => '')
-      if (!last.trim()) throw new BoardError('INVALID_PROPOSAL', true)
-      return dropNulls(parseStrictJsonObject(last)) as Proposal
+      if (!last.trim()) {
+        trace?.('error', 'Codex finished without a final answer.')
+        throw new BoardError('INVALID_PROPOSAL', true)
+      }
+      try {
+        return dropNulls(parseStrictJsonObject(last)) as Proposal
+      } catch (err) {
+        trace?.('error', `Codex's answer is not one JSON object:\n${last.slice(0, 4000)}`)
+        throw err
+      }
     } finally {
       await rm(root, { recursive: true, force: true }).catch(() => {})
     }

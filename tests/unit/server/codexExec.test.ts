@@ -10,6 +10,7 @@ import {
   codexBin,
   hintFromOutput,
   readCodexChoice,
+  traceCodexEvent,
   strictSchema,
   type RunFn,
 } from '../../../server/providers/codexExec.ts'
@@ -108,5 +109,27 @@ describe('CodexExecProvider', () => {
       additionalProperties: false,
     })
     expect(checkProposal(EXAMPLE_PROPOSAL, new Set(['sum7'])).ok).toBe(true)
+  })
+
+  it('turns codex --json events into dev traces and passes --json', async () => {
+    const got: [string, string][] = []
+    const t = (k: string, x: string) => got.push([k, x])
+    traceCodexEvent('{"type":"item.completed","item":{"type":"reasoning","text":"thinking hard"}}', t as never)
+    traceCodexEvent('{"type":"item.completed","item":{"type":"agent_message","text":"{}"}}', t as never)
+    traceCodexEvent('{"type":"item.completed","item":{"type":"command_execution","command":"ls","aggregated_output":"x"}}', t as never)
+    traceCodexEvent('{"type":"turn.failed","error":{"message":"boom"}}', t as never)
+    traceCodexEvent('not json', t as never)
+    expect(got.map((g) => g[0])).toEqual(['thinking', 'answer', 'tool', 'error'])
+    expect(got[0]![1]).toBe('thinking hard')
+
+    const f = fakeRun(JSON.stringify(EXAMPLE_PROPOSAL))
+    const lines: string[] = []
+    const run: RunFn = async (args, o) => {
+      o.onLine?.('{"type":"item.completed","item":{"type":"reasoning","text":"r"}}')
+      return f.run(args, o)
+    }
+    await new CodexExecProvider({ run, env: { CODEX_HOME: '/nonexistent' } }).propose(req(), new AbortController().signal, (k, x) => lines.push(`${k}:${x}`))
+    expect(f.calls[0]!.args).toContain('--json')
+    expect(lines).toContain('thinking:r')
   })
 })

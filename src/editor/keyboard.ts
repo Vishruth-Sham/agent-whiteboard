@@ -3,6 +3,7 @@ import { cancelRun, invoke, isRunning } from '../agent/run.ts'
 import * as a from './actions.ts'
 import { cancelGesture, hasGesture } from './pointer.ts'
 import { getState, setState, type Tool } from './store.ts'
+import { toggleDevPanel } from '../ui/DevPanel.tsx'
 import { TALK_KEY, isListening, startListening, stopListening } from './voice.ts'
 
 const TOOLS: Record<string, Tool> = { v: 'select', p: 'pen', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow' }
@@ -54,6 +55,7 @@ export function onKeyDown(e: KeyboardEvent): void {
   if (e.altKey) return
   if (e.shiftKey && e.code === 'Digit1') { done(); return a.fitAll() }
   if (e.shiftKey && e.code === 'Digit2') { done(); return a.fitSelection() }
+  if (key === '`') { done(); return toggleDevPanel() }
   if (key === TALK_KEY && !e.shiftKey) { done(); if (!e.repeat) startListening(); return }
   if (key === ' ') { done(); if (!s.spaceHeld) setState({ spaceHeld: true }); return }
   if (key === 'Delete' || key === 'Backspace') { done(); return a.deleteSelection() }

@@ -558,3 +558,62 @@ describe('binding', () => {
     expect(typeof addr === 'object' && addr?.address).toBe('127.0.0.1')
   })
 })
+
+describe('developer mode', () => {
+  /** Read SSE frames until `until` matches or the timeout passes. */
+  function readEvents(port: number, until: (evs: any[]) => boolean): Promise<any[]> {
+    return new Promise((resolve, reject) => {
+      const evs: any[] = []
+      const req = http.get({ host: '127.0.0.1', port, path: '/api/dev/events', agent: false }, (res) => {
+        let buf = ''
+        res.on('data', (c: Buffer) => {
+          buf += c.toString()
+          let i: number
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, i)
+            buf = buf.slice(i + 2)
+            if (frame.startsWith('data: ')) evs.push(JSON.parse(frame.slice(6)))
+          }
+          if (until(evs)) {
+            req.destroy()
+            resolve(evs)
+          }
+        })
+      })
+      req.on('error', (e) => (evs.length ? resolve(evs) : reject(e)))
+      setTimeout(() => {
+        req.destroy()
+        resolve(evs)
+      }, 3000)
+    })
+  }
+
+  it('is off by default', async () => {
+    const { port } = await boot({ provider: new FixtureProvider() })
+    expect((await send(port, { path: '/api/dev/events' })).status).toBe(404)
+  })
+
+  it('streams the ask, provider traces and the outcome', async () => {
+    const traced = {
+      label: 'Test',
+      name: 'Tracing provider',
+      async propose(_: unknown, __: AbortSignal, trace?: (k: any, t: string) => void) {
+        trace?.('thinking', 'pondering the question')
+        trace?.('answer', '{"not":"a proposal"}')
+        return { not: 'a proposal' } as any
+      },
+    }
+    const { port } = await boot({ provider: traced, mode: 'live', dev: true })
+    const events = readEvents(port, (evs) => evs.some((e) => e.kind === 'error' && /INVALID_PROPOSAL/.test(e.text)))
+    await new Promise((r) => setTimeout(r, 50))
+    const r = await post(port, question())
+    expect(r.status).toBe(502)
+    const evs = await events
+    const kinds = evs.map((e) => e.kind)
+    expect(kinds[0]).toBe('info') // server started
+    expect(kinds).toEqual(expect.arrayContaining(['ask', 'thinking', 'answer', 'error']))
+    expect(evs.find((e) => e.kind === 'ask').text).toContain('Why separate Q and V?')
+    expect(evs.find((e) => e.kind === 'thinking').text).toBe('pondering the question')
+    expect(evs.filter((e) => e.kind === 'error').map((e) => e.text).join('\n')).toMatch(/broke a board rule/)
+  })
+})

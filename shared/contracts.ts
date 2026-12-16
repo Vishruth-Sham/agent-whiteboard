@@ -285,8 +285,13 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
 }
 
 /** The provider interface both adapters implement (brief §14.1). */
+/** Developer-mode trace: what the provider is doing, shown in the dev panel. Loopback only. */
+export type TraceKind = 'ask' | 'thinking' | 'answer' | 'tool' | 'error' | 'info'
+export type TraceEvent = { seq: number; t: number; runId: string | null; kind: TraceKind; text: string }
+export type Trace = (kind: TraceKind, text: string) => void
+
 export interface BoardProvider {
   readonly label: string
   readonly name: string
-  propose(input: AskRequest, signal: AbortSignal): Promise<Proposal>
+  propose(input: AskRequest, signal: AbortSignal, trace?: Trace): Promise<Proposal>
 }

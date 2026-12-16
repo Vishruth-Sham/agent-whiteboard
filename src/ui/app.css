@@ -113,3 +113,29 @@ button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px so
 .objlist button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer}
 .objlist button:hover{background:#F1F0EA}
 @media (prefers-reduced-motion:reduce){.agent-cursor,.agent-cursor.travel{transition:none}.agent-cursor.waiting span,.chrome .flash{animation:none}}
+
+/* developer panel */
+.dev-toggle{position:absolute;left:12px;bottom:12px;z-index:11;height:30px;min-width:38px;padding:0 8px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--muted);
+  font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer}
+.dev-toggle:hover{color:var(--ink)}
+.dev-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;border-radius:8px;background:#C2410C;color:#fff;font-size:10px;line-height:16px;padding:0 4px}
+.dev-panel{position:absolute;top:0;right:0;bottom:0;width:min(440px,42vw);z-index:14;display:flex;flex-direction:column;background:#121212;color:#E8E8E3;
+  border-left:1px solid #2A2A2A;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+.dev-panel header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #2A2A2A}
+.dev-panel header strong{font-size:13px}
+.dev-panel header button{margin-left:auto;background:none;border:1px solid #3A3A3A;color:#E8E8E3;border-radius:6px;padding:2px 8px;cursor:pointer;font:inherit}
+.dev-panel header button+button{margin-left:0}
+.dev-conn{font-size:11px;color:#9A9A94}
+.dev-conn.on::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#2BB673;margin-right:5px}
+.dev-note{color:#9A9A94;margin:10px 12px}
+.dev-list{flex:1;overflow:auto;padding:6px 0}
+.dev-entry{padding:6px 12px;border-left:3px solid transparent}
+.dev-entry.error{border-left-color:#E5484D;background:#1E1414}
+.dev-entry.thinking{border-left-color:#8B8BF7}
+.dev-entry.answer{border-left-color:#D9F26B}
+.dev-entry.ask{border-left-color:#3B3BF5}
+.dev-entry.tool{border-left-color:#E0A33A}
+.dev-meta{display:flex;gap:10px;color:#8A8A84;font-size:11px}
+.dev-kind{font-weight:700;color:#E8E8E3}
+.dev-entry pre{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.dev-entry.thinking pre{color:#C9C9F5}

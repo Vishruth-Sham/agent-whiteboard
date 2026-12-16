@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   AskRequestSchema,
   BoardError,
+  type TraceEvent,
+  type TraceKind,
   ERROR_COPY,
   ErrorCodeSchema,
   LIMITS,
@@ -28,6 +30,7 @@ import { FixtureProvider, fixtureControl, resetFixtureControl } from './provider
 
 export const DEFAULT_PORT = 8787
 export const DEFAULT_TIMEOUT_MS = 75_000
+const DEV_LOG_SIZE = 300
 const RUN_ID_CACHE = 200
 const HOST = '127.0.0.1'
 
@@ -134,6 +137,8 @@ export type ServerOptions = {
   serveDist?: string | false
   /** Enable /api/test/* (only honoured for the fixture provider). */
   testHooks?: boolean
+  /** Developer mode: stream provider traces and full error detail at /api/dev/events. Default: BOARD_DEV=1. */
+  dev?: boolean
   /** Safe one-line diagnostics. Default console.log. */
   log?: (line: string) => void
 }
@@ -392,6 +397,33 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     (opts.testHooks ?? env.BOARD_TEST_HOOKS === '1') && provider instanceof FixtureProvider && status.mode === 'demo'
 
   const stats = { askCount: 0, providerCalls: 0 }
+
+  // ---- developer mode: ring buffer + server-sent events ----------------------
+  const devOn = opts.dev ?? env.BOARD_DEV === '1'
+  const devLog: TraceEvent[] = []
+  const devClients = new Set<ServerResponse>()
+  let devSeq = 0
+  function devTrace(runId: string | null, kind: TraceKind, text: string): void {
+    if (!devOn) return
+    const ev: TraceEvent = { seq: ++devSeq, t: Date.now(), runId, kind, text: text.slice(0, 20_000) }
+    devLog.push(ev)
+    if (devLog.length > DEV_LOG_SIZE) devLog.shift()
+    const frame = `data: ${JSON.stringify(ev)}\n\n`
+    for (const c of devClients) c.write(frame)
+  }
+  function handleDevEvents(req: IncomingMessage, res: ServerResponse): void {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' })
+    res.write(`retry: 2000\n\n`)
+    for (const ev of devLog) res.write(`data: ${JSON.stringify(ev)}\n\n`)
+    devClients.add(res)
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000)
+    req.on('close', () => {
+      clearInterval(ping)
+      devClients.delete(res)
+    })
+  }
+  devTrace(null, 'info', `Server started. Provider: ${status.providerName} (${status.mode}).`)
+
   const recentRunIds = new Set<string>()
   let active = false
 
@@ -449,10 +481,17 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     }
     res.on('close', onClose)
 
-    const finish = (code: ErrorCode | 'OK', extra = '') =>
-      log(
-        `[ask] run=${ask.runId} status=${code} ms=${Date.now() - started} bytes=${raw.length} png=${pngBytes} objects=${ask.objects.length} crops=${ask.crops.length}${extra}`,
-      )
+    const finish = (code: ErrorCode | 'OK', extra = '') => {
+      const line = `[ask] run=${ask.runId} status=${code} ms=${Date.now() - started} bytes=${raw.length} png=${pngBytes} objects=${ask.objects.length} crops=${ask.crops.length}${extra}`
+      log(line)
+      devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Done in ${Date.now() - started} ms.${extra}` : `${code}: ${ERROR_COPY[code]}${extra}`)
+    }
+    const focusText = ask.objects
+      .filter((o) => ask.focus.primaryIds.includes(o.id))
+      .map((o) => o.source ?? `(${o.kind})`)
+      .join(' | ')
+    devTrace(ask.runId, 'ask', `Asked ${status.providerLabel}: ${focusText || '(drawing only)'}\n${ask.objects.length} objects, ${ask.crops.length} image(s), ${pngBytes} bytes of PNG.`)
+    const trace = (kind: TraceKind, text: string) => devTrace(ask.runId, kind, text)
 
     try {
       stats.providerCalls++
@@ -460,7 +499,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       const aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(new BoardError('CANCELLED')), { once: true })
       })
-      const pending = provider.propose(ask, controller.signal)
+      const pending = provider.propose(ask, controller.signal, devOn ? trace : undefined)
       pending.catch(() => {})
       aborted.catch(() => {})
       const rawProposal = await Promise.race([pending, aborted])
@@ -472,6 +511,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       }
       const check = checkProposal(rawProposal, new Set(ask.objects.map((o) => o.id)))
       if (!check.ok) {
+        trace('error', `The answer broke a board rule: ${check.reason}\n${JSON.stringify(rawProposal, null, 2)}`)
         // The reason names a rule, never content.
         finish('INVALID_PROPOSAL', ` reason=${check.reason.replace(/\s+/g, '_')}`)
         return sendError(res, 'INVALID_PROPOSAL')
@@ -489,6 +529,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       let code: ErrorCode = 'PROVIDER'
       if (timedOut) code = 'TIMEOUT'
       else if (err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success) code = err.code
+      if (!(err instanceof BoardError)) trace('error', err instanceof Error ? (err.stack ?? err.message) : String(err))
       finish(code)
       sendError(res, code)
     } finally {
@@ -555,6 +596,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
       return handleAsk(req, res)
     }
+    if (devOn && pathname === '/api/dev/events' && req.method === 'GET') return handleDevEvents(req, res)
     if (hooksOn && pathname === '/api/test/fixture' && req.method === 'POST') return handleTestFixture(req, res)
     if (hooksOn && pathname === '/api/test/stats' && req.method === 'GET') return sendJson(res, 200, { ...stats })
     if (pathname === '/api' || pathname.startsWith('/api/')) return sendError(res, 'BAD_REQUEST', 404)
