@@ -18,7 +18,7 @@ type PreviewResult = { ok: true; request: AskRequest } | { ok: false; code: stri
 type Wb = {
   getState: () => EditorState
   previewRequest: () => Promise<PreviewResult>
-  renderCrop: (ids: string[], rect: Box) => Promise<{ width: number; height: number; pngBase64: string }>
+  renderCrop: (ids: string[], rect: Box, annotate?: boolean) => Promise<{ width: number; height: number; pngBase64: string }>
 }
 declare global {
   interface Window { __wb: Wb }

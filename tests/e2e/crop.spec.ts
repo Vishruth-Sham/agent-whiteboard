@@ -144,7 +144,9 @@ test('M0 crop: ink around math, bound labelled arrow and wrapped text match the 
   expect(far.kind === 'text' && (far.at.x > world.x + world.w || far.at.y > world.y + world.h), 'far text is outside the crop rect').toBe(true)
   expect(crop.width / world.w, 'detail crop is rendered at 2 px per unit').toBeCloseTo(2, 1)
 
-  // ---- pixels
+  // ---- pixels: the picture itself is compared without the model-only spatial aids (grid, ID tags)
+  const pristine = await page.evaluate(({ ids, rect }) => window.__wb.renderCrop(ids, rect, false).then((c) => c.pngBase64), { ids: req.objects.map((o) => o.id), rect: world })
+  expect(pristine, 'the sent crop carries the spatial aids').not.toBe(crop.pngBase64)
   writeFileSync(shot('crop-model.png'), Buffer.from(crop.pngBase64, 'base64'))
   const clip = { x: world.x, y: world.y, width: world.w, height: world.h }
   expect(clip.x >= 0 && clip.y >= 0 && clip.x + clip.width <= 1440 && clip.y + clip.height <= 900, 'crop region is on screen for the live comparison').toBe(true)
@@ -157,7 +159,7 @@ test('M0 crop: ink around math, bound labelled arrow and wrapped text match the 
   for (let gx = Math.ceil((world.x + 4 - 12) / 24) * 24 + 12; gx < world.x + world.w - 4; gx += 24)
     for (let gy = Math.ceil((world.y + 4 - 12) / 24) * 24 + 12; gy < world.y + world.h - 4; gy += 24)
       if (req.objects.every((o) => gx < o.bounds.x - 14 || gx > o.bounds.x + o.bounds.w + 14 || gy < o.bounds.y - 14 || gy > o.bounds.y + o.bounds.h + 14)) clear.push({ x: gx, y: gy })
-  const a = await analyse(page, { model: crop.pngBase64, live: live.toString('base64'), liveSelected, world, clear })
+  const a = await analyse(page, { model: pristine, live: live.toString('base64'), liveSelected, world, clear })
   console.log('[crop] ' + JSON.stringify(a))
   // No chrome: the selection outlines/handles visible on the live board are absent from the crop…
   expect(a.selPixels.liveSelected, 'detector sanity: the live board shows selection chrome').toBeGreaterThan(200)

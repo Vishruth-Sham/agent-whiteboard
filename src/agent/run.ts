@@ -4,15 +4,15 @@
  * synchronous transaction for the whole contribution. A cancelled, failed or
  * stale run never touches the board.
  */
-import { AskResponseSchema, ApiErrorSchema, BoardError, ERROR_COPY, checkProposal, type AskRequest, type ErrorCode, type Status, StatusSchema } from '../../shared/contracts.ts'
-import { create } from '../board/commands.ts'
+import { AskResponseSchema, ApiErrorSchema, BoardError, ERROR_COPY, checkProposal, type AskRequest, type Edit, type ErrorCode, type Status, StatusSchema } from '../../shared/contracts.ts'
+import { create, move, remove, setArrowLabel, setText, type Change } from '../board/commands.ts'
 import { boundsOf, intersects, pad, union } from '../board/geometry.ts'
 import { AGENT, newId, type Board, type Id, type Rect } from '../board/types.ts'
 import { commit, commitEditing, editingRect, env, fitIds, hooks, previousSource } from '../editor/actions.ts'
 import { parseCommand, runCommand } from '../editor/commands.ts'
 import { getState, notify, setState, subscribe, viewportWorld, type NoticeAction } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
-import { isFree, layoutProposal } from './layout.ts'
+import { freeRegions, isFree, layoutProposal } from './layout.ts'
 import { resolveFocus, type Focus } from './focus.ts'
 import { buildRequest } from './snapshot.ts'
 
@@ -61,6 +61,60 @@ export async function refreshStatus(): Promise<Status | null> {
   }
 }
 
+// ---- conversation memory: the last few turns per board, sent as context ---------
+type Turn = { asked: string; answered: string; ids: Id[] }
+const turns = new Map<Id, Turn[]>()
+export const conversationFor = (boardId: Id): Turn[] => turns.get(boardId) ?? []
+function remember(boardId: Id, t: Turn): void {
+  const list = [...conversationFor(boardId), t].slice(-6)
+  turns.set(boardId, list)
+}
+
+/** View, free space and earlier turns: what the model needs to place things and follow up. */
+function extrasFor(board: Board, focus: Focus): NonNullable<Parameters<typeof buildRequest>[0]['extras']> {
+  const s = getState()
+  const view = viewportWorld(s)
+  const typing = editingRect()
+  return {
+    view,
+    freeSpace: freeRegions(board, env.measurer, view, focus.focusBounds, { reserved: typing ? [typing] : [] }),
+    conversation: conversationFor(board.id).map((t) => ({ ...t, ids: t.ids.filter((id) => board.items[id]).slice(0, 60) })),
+  }
+}
+
+/** Turn the model's edits into board changes, applied in order on a working copy. */
+function applyEdits(board: Board, edits: Edit[]): { changes: Change[]; board: Board; touched: Id[] } {
+  let work = board
+  const changes: Change[] = []
+  const touched: Id[] = []
+  const step = (cs: Change[]) => {
+    if (!cs.length) return
+    const items = { ...work.items }
+    for (const c of cs) {
+      if (c.after) items[c.id] = c.after
+      else delete items[c.id]
+    }
+    work = { ...work, items, order: work.order.filter((id) => items[id]) }
+    changes.push(...cs)
+  }
+  for (const e of edits) {
+    const it = work.items[e.id]
+    if (!it) continue
+    if (e.op === 'delete') {
+      // Removing a box takes the arrows attached to it too, as a person would expect in a diagram.
+      const attached = work.order.filter((id) => {
+        const a = work.items[id]!
+        return a.kind === 'arrow' && [a.from, a.to].some((ep) => ep.type !== 'point' && ep.itemId === e.id)
+      })
+      step(remove(work, [e.id, ...attached], env.measurer))
+    }
+    else if (e.op === 'move') { step(move(work, [e.id], e.dx, e.dy)); touched.push(e.id) }
+    else if (it.kind === 'text') { step(setText(work, e.id, e.content)); touched.push(e.id) }
+    else if (it.kind === 'arrow') { step(setArrowLabel(work, e.id, e.content.replace(/\n/g, ' ').slice(0, 120))); touched.push(e.id) }
+  }
+  return { changes, board: work, touched }
+}
+
 function focusInput() {
   const s = getState()
   return { selection: s.selection, deliberate: s.selectionDeliberate, viewport: viewportWorld(s), zoom: s.camera.zoom }
@@ -72,7 +126,7 @@ export async function previewRequest(): Promise<{ ok: true; request: AskRequest;
   const fr = resolveFocus(s.board, focusInput(), env.measurer)
   if (!fr.ok) return fr
   try {
-    const request = await buildRequest({ runId: newId('r'), board: s.board, focus: fr.focus, measurer: env.measurer, renderCrop, startingPoint: s.note, previousSource })
+    const request = await buildRequest({ runId: newId('r'), board: s.board, focus: fr.focus, measurer: env.measurer, renderCrop, startingPoint: s.note, previousSource, extras: extrasFor(s.board, fr.focus) })
     return { ok: true, request, focus: fr.focus }
   } catch (e) {
     return { ok: false, code: e instanceof BoardError ? e.code : 'CROP_FAILED' }
@@ -206,7 +260,7 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
   })
 
   try {
-    const req = await buildRequest({ runId, board, focus, measurer: env.measurer, renderCrop, startingPoint: getState().note, previousSource, signal: abort.signal })
+    const req = await buildRequest({ runId, board, focus, measurer: env.measurer, renderCrop, startingPoint: getState().note, previousSource, signal: abort.signal, extras: extrasFor(board, focus) })
     if (!current(runId) || getState().board.id !== board.id) throw new BoardError('CANCELLED')
 
     setState({ run: { phase: 'requesting', runId, focusRects }, presence: { ...getState().presence!, phase: 'waiting' }, announce: `Asking ${label}` })
@@ -220,7 +274,7 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     const check = checkProposal(env1.data.proposal, new Set(req.objects.map((o) => o.id)))
     if (!check.ok) throw new BoardError('INVALID_PROPOSAL', true)
     const proposal = check.proposal
-    const depends = [proposal.anchorId, ...proposal.links.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))]
+    const depends = [proposal.anchorId, ...(proposal.edits ?? []).map((e) => e.id), ...proposal.links.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))]
 
     // Never apply over an active gesture; wait, then re-check everything.
     await waitForIdleGesture(runId)
@@ -237,23 +291,37 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     if (editing && !editing.isNew && (req.focus.primaryIds.includes(editing.id) || depends.includes(editing.id))) throw new BoardError('STALE', true)
     if (isStale(board, live.board, req, depends, focusRects)) throw new BoardError('STALE', true)
     const typing = editingRect()
-    const laid = layoutProposal(proposal, { board: live.board, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
-    const addedIds = laid.items.map((d) => d.id)
-    const tx = commit(create(laid.items), { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
+    // Edits to existing objects first, so new blocks are placed around the board as it will be.
+    const { changes: editChanges, board: edited, touched } = applyEdits(live.board, proposal.edits ?? [])
+    const laid = proposal.blocks.length
+      ? layoutProposal(proposal, { board: edited, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
+      : null
+    const newIds = laid?.items.map((d) => d.id) ?? []
+    // A follow-up that only edits keeps pointing at the surviving part of the earlier answer.
+    const prev = live.board.lastApplied?.addedIds ?? []
+    const addedIds = newIds.length ? newIds : [...new Set([...touched, ...prev])].filter((id) => edited.items[id])
+    const tx = commit([...editChanges, ...(laid ? create(laid.items) : [])], { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
     if (!tx) throw new BoardError('INVALID_PROPOSAL', true)
+    const asked = req.objects.filter((o) => req.focus.primaryIds.includes(o.id)).map((o) => o.source ?? `(${o.kind})`).join(' | ')
+    const answered = [...proposal.blocks.map((b) => b.content), ...(proposal.edits ?? []).map((e) => (e.op === 'update' ? `changed ${e.id} to "${e.content}"` : `${e.op === 'delete' ? 'deleted' : 'moved'} ${e.id}`))].join(' / ')
+    remember(board.id, { asked: asked.slice(0, 1000), answered: answered.slice(0, 2000), ids: addedIds.slice(0, 60) })
     completed.push(runId)
     if (completed.length > 50) completed.shift()
 
     const after = getState()
-    const resultBounds = union(addedIds.map((id) => boundsOf(after.board.items[id]!, after.board, env.measurer)))!
-    const firstBounds = boundsOf(after.board.items[laid.firstId]!, after.board, env.measurer)
-    const offscreen = !intersects(pad(resultBounds, -Math.min(resultBounds.w, resultBounds.h) * 0.3), viewportWorld(after))
-    const summary = proposal.blocks.slice().sort((a, b) => a.row - b.row || a.col - b.col)[0]!.content
+    const shown = addedIds.filter((id) => after.board.items[id])
+    const resultBounds = union(shown.map((id) => boundsOf(after.board.items[id]!, after.board, env.measurer))) ?? viewportWorld(after)
+    const firstId = laid?.firstId ?? shown[0]
+    const firstBounds = firstId && after.board.items[firstId] ? boundsOf(after.board.items[firstId]!, after.board, env.measurer) : resultBounds
+    const offscreen = shown.length > 0 && !intersects(pad(resultBounds, -Math.min(resultBounds.w, resultBounds.h) * 0.3), viewportWorld(after))
+    const summary = proposal.blocks.slice().sort((a, b) => a.row - b.row || a.col - b.col)[0]?.content ?? ''
+    const nEdits = proposal.edits?.length ?? 0
+    const what = [proposal.blocks.length ? (proposal.blocks.length === 1 ? 'added a note' : `added ${proposal.blocks.length} notes`) : '', nEdits ? `changed ${nEdits} object${nEdits === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
     setState({
-      presence: { actorId: AGENT, worldPoint: { x: firstBounds.x - 8 / after.camera.zoom, y: firstBounds.y + 6 / after.camera.zoom }, phase: 'placing', runId, targetId: laid.firstId, label },
-      highlightIds: addedIds,
-      resultIds: addedIds,
-      announce: `${label} added ${proposal.blocks.length === 1 ? 'a note' : `${proposal.blocks.length} notes`}: ${summary.slice(0, 140)}`,
+      presence: { actorId: AGENT, worldPoint: { x: firstBounds.x - 8 / after.camera.zoom, y: firstBounds.y + 6 / after.camera.zoom }, phase: 'placing', runId, ...(firstId ? { targetId: firstId } : {}), label },
+      highlightIds: shown,
+      resultIds: shown,
+      announce: `${label} ${what}${summary ? `: ${summary.slice(0, 140)}` : ''}`,
     })
     if (offscreen) notify({ tone: 'info', text: 'The answer was placed off screen to avoid covering your work.', actions: ['show', 'dismiss'] })
     presenceTimers.push(

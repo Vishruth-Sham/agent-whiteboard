@@ -309,6 +309,69 @@ export function findPlacement(size: { w: number; h: number }, input: PlaceInput,
   return dRight <= dBelow ? { origin: right, side: 'right', fallback: true, cost: Infinity } : { origin: below, side: 'below', fallback: true, cost: Infinity }
 }
 
+/**
+ * Empty rectangles inside `area`, nearest `focus` first: greedy largest-empty-rectangle over a
+ * coarse occupancy grid. Told to the model so it can choose where its answer goes.
+ */
+export function freeRegions(board: Board, m: Measurer, area: Rect, focus: Rect, opts: { cell?: number; max?: number; minW?: number; minH?: number; reserved?: Rect[] } = {}): Rect[] {
+  const cell = opts.cell ?? 24
+  const cols = Math.max(1, Math.floor(area.w / cell)), rows = Math.max(1, Math.floor(area.h / cell))
+  if (cols * rows > 40_000) return []
+  const busy: boolean[] = new Array(cols * rows).fill(false)
+  const blocks = [...board.order.map((id) => pad(boundsOf(board.items[id]!, board, m), CLEARANCE)), ...(opts.reserved ?? []).map((r) => pad(r, CLEARANCE))]
+  for (const b of blocks) {
+    const c0 = Math.max(0, Math.floor((b.x - area.x) / cell)), c1 = Math.min(cols - 1, Math.floor((b.x + b.w - area.x) / cell))
+    const r0 = Math.max(0, Math.floor((b.y - area.y) / cell)), r1 = Math.min(rows - 1, Math.floor((b.y + b.h - area.y) / cell))
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) busy[r * cols + c] = true
+  }
+  const out: Rect[] = []
+  const minW = Math.ceil((opts.minW ?? 200) / cell), minH = Math.ceil((opts.minH ?? 96) / cell)
+  for (let k = 0; k < (opts.max ?? 6); k++) {
+    // Largest rectangle of free cells (histogram method).
+    const h = new Array(cols).fill(0)
+    let best = { a: 0, c: 0, r: 0, w: 0, hh: 0 }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) h[c] = busy[r * cols + c] ? 0 : h[c] + 1
+      const stack: number[] = []
+      for (let c = 0; c <= cols; c++) {
+        const cur = c === cols ? 0 : h[c]
+        while (stack.length && h[stack[stack.length - 1]!] >= cur) {
+          const top = stack.pop()!
+          const height = h[top]
+          const left = stack.length ? stack[stack.length - 1]! + 1 : 0
+          const width = c - left
+          if (width >= minW && height >= minH && width * height > best.a) best = { a: width * height, c: left, r: r - height + 1, w: width, hh: height }
+        }
+        stack.push(c)
+      }
+    }
+    if (!best.a) break
+    out.push({ x: area.x + best.c * cell, y: area.y + best.r * cell, w: best.w * cell, h: best.hh * cell })
+    for (let r = best.r; r < best.r + best.hh; r++) for (let c = best.c; c < best.c + best.w; c++) busy[r * cols + c] = true
+  }
+  return out.sort((a, b) => rectDistance(focus, a) - rectDistance(focus, b))
+}
+
+/** The model's chosen spot, kept if free, else the nearest free spot within reach. */
+export function placeAt(size: { w: number; h: number }, at: Point, input: PlaceInput): Placement | null {
+  const bounds = new Map<Id, Rect>()
+  for (const id of input.board.order) bounds.set(id, boundsOf(input.board.items[id]!, input.board, input.measurer))
+  const tryAt = (x: number, y: number) => isFree({ x, y, w: size.w, h: size.h }, input.board, input.measurer, input.reserved, bounds)
+  if (tryAt(at.x, at.y)) return { origin: at, side: 'right', fallback: false, cost: 0 }
+  for (let ring = 1; ring <= 12; ring++) {
+    const d = ring * 24
+    let best: Point | null = null
+    for (let i = -ring; i <= ring; i++) {
+      for (const [dx, dy] of [[i * 24, -d], [i * 24, d], [-d, i * 24], [d, i * 24]] as const) {
+        const p = { x: at.x + dx, y: at.y + dy }
+        if (tryAt(p.x, p.y) && (!best || Math.hypot(p.x - at.x, p.y - at.y) < Math.hypot(best.x - at.x, best.y - at.y))) best = p
+      }
+    }
+    if (best) return { origin: best, side: 'right', fallback: false, cost: ring }
+  }
+  return null
+}
+
 export type Laid = { items: ItemDraft[]; firstId: Id; bounds: Rect; omittedLinks: number; placement: Placement }
 
 /** Compose, place and route. Returns world-space drafts ready for one atomic insert. */
@@ -318,7 +381,7 @@ export function layoutProposal(p: Proposal, input: PlaceInput): Laid {
   // Narrow view: stack two columns at creation time. Past work is never reflowed.
   if (comp.blocks.size > 1 && comp.size.w > Math.max(360, input.viewport.w - 96) && new Set(p.blocks.map((b) => b.col)).size > 1) comp = compose(p, m, { stack: true })
   const externalTargets = comp.external.flatMap((l) => [l.from, l.to]).filter((r) => r.startsWith('item:')).map((r) => r.slice(5))
-  const placement = findPlacement(comp.size, input, externalTargets)
+  const placement = (p.at ? placeAt(comp.size, p.at, input) : null) ?? findPlacement(comp.size, input, externalTargets)
   const { x: dx, y: dy } = placement.origin
   const placed = comp.items.map((d) => shiftDraft(d, dx, dy))
   const blockRects = new Map([...comp.blocks].map(([k, v]) => [k, { ...v, rect: translate(v.rect, dx, dy) }]))

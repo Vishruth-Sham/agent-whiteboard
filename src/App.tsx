@@ -83,4 +83,4 @@ export function App() {
 }
 
 // Read-only hooks for browser tests and debugging. No credentials or model output live here.
-;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, renderCrop: (ids: Id[], rect: Rect) => renderCrop(getState().board, ids, rect) }
+;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }) }

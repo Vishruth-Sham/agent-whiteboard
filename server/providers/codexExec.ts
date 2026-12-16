@@ -86,7 +86,8 @@ export function strictSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(strictSchema)
   if (typeof schema !== 'object' || schema === null) return schema
   const s: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(schema)) s[k] = strictSchema(v)
+  // Structured outputs accept anyOf but not oneOf; the variants here are disjoint anyway.
+  for (const [k, v] of Object.entries(schema)) s[k === 'oneOf' ? 'anyOf' : k] = strictSchema(v)
   if (s.type === 'object' && s.properties && typeof s.properties === 'object') {
     const props = s.properties as Record<string, unknown>
     const required = new Set(Array.isArray(s.required) ? (s.required as string[]) : [])

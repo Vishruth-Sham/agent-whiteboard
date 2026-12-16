@@ -56,7 +56,7 @@ describe('checkProposal', () => {
     expect(reasonOf((p) => { p.blocks[0].visual = 'image' })).toBe('schema')
     expect(reasonOf((p) => { p.blocks[0].role = 'system' })).toBe('schema')
     expect(reasonOf((p) => { p.links[0].style = 'wavy' })).toBe('schema')
-    expect(reasonOf((p) => { p.blocks = [] })).toBe('schema')
+    expect(reasonOf((p) => { p.blocks = []; p.links = [] })).toBe('empty') // nothing to add and nothing to change
   })
   it('rejects an anchor that is not in the captured context', () => {
     expect(reasonOf((p) => { p.anchorId = 'elsewhere' })).toBe('anchor')
@@ -184,5 +184,21 @@ d2('checkProposal markup false positives', () => {
   })
   it2('still rejects real tags', () => {
     for (const c of ['<script>x</script>', '<a href="x">y</a>', '<img src=x>', 'javascript:alert(1)']) e2(check2(mk(c), new Set(['a1'])).ok, c).toBe(false)
+  })
+})
+
+describe('edits to existing objects', () => {
+  const ids = new Set(['sum7', 'box1', 'arr1'])
+  const base = { protocol: 1, intent: 'explain', anchorId: 'sum7', side: 'auto', blocks: [], links: [] }
+  it('accepts an edit-only follow-up', () => {
+    expect(checkProposal({ ...base, edits: [{ op: 'delete', id: 'arr1' }, { op: 'update', id: 'box1', content: 'FFN' }, { op: 'move', id: 'sum7', dx: 10, dy: -4 }] }, ids).ok).toBe(true)
+  })
+  it('rejects edits outside the scene, duplicates, unsafe text and links to deleted items', () => {
+    const reason = (p: unknown) => { const c = checkProposal(p, ids); return c.ok ? 'ok' : c.reason }
+    expect(reason({ ...base, edits: [{ op: 'delete', id: 'nope' }] })).toBe('unresolved edit')
+    expect(reason({ ...base, edits: [{ op: 'delete', id: 'box1' }, { op: 'move', id: 'box1', dx: 1, dy: 1 }] })).toBe('duplicate edit')
+    expect(reason({ ...base, edits: [{ op: 'update', id: 'box1', content: '<script>x</script>' }] })).toBe('unsafe markup')
+    expect(reason({ ...base, blocks: [{ key: 'b', role: 'answer', visual: 'text', content: 'hi', row: 0, col: 0 }], links: [{ from: 'new:b', to: 'item:box1', label: '', style: 'arrow' }], edits: [{ op: 'delete', id: 'box1' }] })).toBe('unresolved item')
+    expect(reason({ ...base, edits: [{ op: 'rename', id: 'box1' }] })).toBe('schema')
   })
 })

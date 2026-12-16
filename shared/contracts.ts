@@ -124,6 +124,15 @@ export const AskRequestSchema = z.strictObject({
   crops: z.array(CropSchema).min(1).max(LIMITS.maxCrops),
   startingPoint: z.string().max(LIMITS.startingPointChars).optional(),
   omittedSupportCount: z.number().int().min(0),
+  /** Empty areas of the visible board, nearest the focus first: where an answer fits without overlap. */
+  freeSpace: z.array(RectSchema).max(8).optional(),
+  /** The part of the board the person can currently see. */
+  view: RectSchema.optional(),
+  /** Earlier questions on this board and what was answered, oldest first. */
+  conversation: z
+    .array(z.strictObject({ asked: z.string().max(1000), answered: z.string().max(2000), ids: z.array(IdSchema).max(LIMITS.totalObjects) }))
+    .max(6)
+    .optional(),
 })
 export type AskRequest = z.infer<typeof AskRequestSchema>
 
@@ -148,13 +157,25 @@ export const LinkSchema = z.strictObject({
 })
 export type Link = z.infer<typeof LinkSchema>
 
+/** A change to something already on the board, by its scene ID. One ⌘Z undoes the whole answer. */
+export const EditSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('delete'), id: IdSchema }),
+  z.strictObject({ op: z.literal('update'), id: IdSchema, content: z.string().min(1).max(LIMITS.blockChars) }),
+  z.strictObject({ op: z.literal('move'), id: IdSchema, dx: z.number().finite().min(-4000).max(4000), dy: z.number().finite().min(-4000).max(4000) }),
+])
+export type Edit = z.infer<typeof EditSchema>
+
 export const ProposalSchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   intent: z.enum(['explain', 'review', 'compare', 'clarify', 'illustrate']),
   anchorId: IdSchema,
   side: z.enum(['right', 'below', 'left', 'above', 'auto']),
-  blocks: z.array(BlockSchema).min(1).max(LIMITS.blocks),
+  blocks: z.array(BlockSchema).max(LIMITS.blocks),
   links: z.array(LinkSchema).max(LIMITS.links),
+  /** Changes to existing objects: used for follow-ups like "remove the residual connections". */
+  edits: z.array(EditSchema).max(40).optional(),
+  /** Optional world position for the top-left of the answer. The board keeps it if the space is free, else moves it to the nearest free spot. */
+  at: PointSchema.optional(),
 })
 export type Proposal = z.infer<typeof ProposalSchema>
 
@@ -248,6 +269,17 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
   if (!parsed.success) return { ok: false, reason: 'schema' }
   const p = parsed.data
   if (!contextIds.has(p.anchorId)) return { ok: false, reason: 'anchor' }
+  const edits = p.edits ?? []
+  if (!p.blocks.length && !edits.length) return { ok: false, reason: 'empty' }
+  const edited = new Set<string>()
+  for (const e of edits) {
+    if (!contextIds.has(e.id)) return { ok: false, reason: 'unresolved edit' }
+    if (edited.has(e.id)) return { ok: false, reason: 'duplicate edit' }
+    edited.add(e.id)
+    if (e.op === 'update' && UNSAFE_MARKUP.test(e.content)) return { ok: false, reason: 'unsafe markup' }
+  }
+  const deleted = new Set(edits.filter((e) => e.op === 'delete').map((e) => e.id))
+  if (deleted.has(p.anchorId) && p.blocks.length) return { ok: false, reason: 'anchor deleted' }
   const keys = new Set<string>()
   const cells = new Set<string>()
   let chars = 0
@@ -270,7 +302,7 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
       if (ref.startsWith('new:')) {
         if (!keys.has(ref.slice(4))) return { ok: false, reason: 'unresolved block' }
         newEnds++
-      } else if (!contextIds.has(ref.slice(5))) return { ok: false, reason: 'unresolved item' }
+      } else if (!contextIds.has(ref.slice(5)) || deleted.has(ref.slice(5))) return { ok: false, reason: 'unresolved item' }
     }
     if (newEnds === 0) return { ok: false, reason: 'link between existing items' }
     const k = `${l.from}>${l.to}`
