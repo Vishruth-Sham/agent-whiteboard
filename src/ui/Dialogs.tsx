@@ -10,7 +10,7 @@ function Dialog({ title, children, wide }: { title: string; children: ReactNode;
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
-    ref.current?.querySelector<HTMLElement>('[data-autofocus],button,textarea,input')?.focus()
+    (ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current?.querySelector<HTMLElement>('button,textarea,input'))?.focus()
     return () => prev?.focus?.()
   }, [])
   return (

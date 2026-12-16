@@ -295,8 +295,11 @@ export function itemTouchesRect(it: Item, r: Rect, board: Board, m: Measurer): b
     }
     case 'rect': return it.style.fill ? true : !contains(pad(it.box, -it.style.strokeWidth), r)
     case 'ellipse': {
-      if (it.style.fill) return true
       const c = centre(it.box), rx = it.box.w / 2 - it.style.strokeWidth, ry = it.box.h / 2 - it.style.strokeWidth
+      // Wholly outside the outline (a corner of its bounding box): the nearest point of r decides.
+      const nx = clamp(c.x, r.x, r.x + r.w) - c.x, ny = clamp(c.y, r.y, r.y + r.h) - c.y
+      if ((nx / (it.box.w / 2 + 0.01)) ** 2 + (ny / (it.box.h / 2 + 0.01)) ** 2 > 1) return false
+      if (it.style.fill) return true
       if (rx <= 0 || ry <= 0) return true
       const inside = (q: Point) => ((q.x - c.x) / rx) ** 2 + ((q.y - c.y) / ry) ** 2 < 1
       return !(inside({ x: r.x, y: r.y }) && inside({ x: r.x + r.w, y: r.y }) && inside({ x: r.x, y: r.y + r.h }) && inside({ x: r.x + r.w, y: r.y + r.h }))

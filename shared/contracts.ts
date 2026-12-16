@@ -232,7 +232,9 @@ export class BoardError extends Error {
   }
 }
 
-const UNSAFE_MARKUP = /<\s*\/?\s*(script|iframe|object|embed|style|link|img|svg|a)\b|javascript:|\\(href|url|htmlClass|htmlId|htmlStyle|htmlData|includegraphics|input|def|gdef|newcommand|renewcommand)\b/i
+// Defence in depth only: content is always escaped and KaTeX runs with trust disabled.
+// Tag names must follow "<" directly so ordinary maths such as "0 < a < 1" is not rejected.
+const UNSAFE_MARKUP = /<\s*\/?\s*(script|iframe|object|embed|style)\b|<\/?(link|img|svg|a\s+href)\b|javascript:|\\(href|url|htmlClass|htmlId|htmlStyle|htmlData|includegraphics|input|def|gdef|newcommand|renewcommand)\b/i
 
 export type ProposalCheck = { ok: true; proposal: Proposal } | { ok: false; reason: string }
 

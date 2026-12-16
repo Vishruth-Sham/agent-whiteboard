@@ -23,13 +23,14 @@ function replay(board: Board, tx: Tx, dir: 'undo' | 'redo'): Board {
   const revision = board.revision + 1
   const items = { ...board.items }
   const changes: ChangeRecord['changes'] = []
-  for (const p of tx.patches) {
+  // Undo walks the patches backwards so an item patched twice in one transaction ends at its first `before`.
+  for (const p of dir === 'undo' ? [...tx.patches].reverse() : tx.patches) {
     const target: Item | null = dir === 'undo' ? p.before : p.after
     // Stamps come from the patch (original authors); only modifiedRev moves, for stale detection.
     if (target) items[p.id] = { ...target, modifiedRev: revision }
     else delete items[p.id]
-    changes.push({ itemId: p.id, action: dir })
   }
+  for (const p of tx.patches) changes.push({ itemId: p.id, action: dir })
   const order = (dir === 'undo' ? tx.orderBefore : tx.orderAfter) ?? board.order
   const rec: ChangeRecord = { txId: newId('t'), revision, actorId: HUMAN, reversesTxId: tx.id, changes }
   if (tx.runId) rec.runId = tx.runId

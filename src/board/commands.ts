@@ -299,7 +299,9 @@ export function applyEdit(board: Board, changes: Change[], meta: EditMeta): { bo
   if (meta.runId) rec.runId = meta.runId
   const next: Board = { ...board, revision, items, order, recentChanges: pushRecord(board, rec) }
   if (meta.lastApplied) next.lastApplied = meta.lastApplied
-  if (structural) checkInvariants(next)
+  // A rebind onto an arrow can create a chain through riders that are not in this patch set: scan everything.
+  const rides = patches.some((p) => p.after?.kind === 'arrow' && (p.after.from.type === 'onArrow' || p.after.to.type === 'onArrow'))
+  if (structural || rides) checkInvariants(next)
   else checkInvariants(next, patches.map((p) => p.id))
   const tx: Tx = {
     id: txId,

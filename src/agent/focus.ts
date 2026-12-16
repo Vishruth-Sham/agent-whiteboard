@@ -114,6 +114,8 @@ export function resolveFocus(board: Board, input: FocusInput, m: Measurer): Focu
       const r = rects.get(it.id)!
       // Recent human edits chain a little further than passive context: a "large spatial jump" ends the walk.
       if (rectDistance(box, r) > nb * 2.5) break
+      // A big recent frame, loop or long arrow whose bounds merely enclose the cluster is not "nearby": only its mark counts.
+      if (!itemTouchesRect(it, pad(box, nb * 2.5), board, m)) continue
       primary.add(it.id)
       box = union([box, r])!
     }
@@ -195,7 +197,10 @@ export function resolveFocus(board: Board, input: FocusInput, m: Measurer): Focu
     let best: { id: Id; d: number } | null = null
     for (const id of board.order) {
       if (primary.has(id)) continue
-      const d = rectDistance(box, rects.get(id)!)
+      // Nothing solid is within nb here, so a smaller bounds distance means an outline that merely encloses the
+      // question: it ranks behind any real neighbour, and is ignored when its stroke is out of reach.
+      if (!itemTouchesRect(board.items[id]!, pad(box, 640), board, m)) continue
+      const rd = rectDistance(box, rects.get(id)!), d = rd < nb ? 639 : rd
       if (d < 640 && (!best || d < best.d)) best = { id, d }
     }
     if (best) add(best.id, best.d)

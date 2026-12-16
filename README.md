@@ -1,0 +1,204 @@
+<h1 align="center">Agent-native whiteboard</h1>
+
+<p align="center">
+  <b>Show an AI what you think. Point at the part that doesn't make sense.<br/>Get an editable explanation right there on the board.</b>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/03-loop-followup.png" alt="A hand-drawn loop around one line of an explanation, the question 'Why these weights?' beside it, and a worked derivation placed next to it" width="920"/>
+</p>
+
+<p align="center">
+  <code>no chat panel</code> · <code>local, single user</code> · <code>custom editor</code> · <code>every answer is editable board content</code>
+</p>
+
+---
+
+A text object or a sketch on the board is the question. The answer is ordinary board content that
+you can move, rewrite or contradict, and the next Ask sees what you changed. There is no sidebar,
+no transcript and no prompt box.
+
+> **Status.** The whole offline experience works and is covered by 438 unit tests and 44 browser
+> tests. The live-model adapter is implemented and contract-tested, but **no real model call has
+> been made yet**, because no provider credentials were available during the build. See
+> [`VERIFICATION.md`](VERIFICATION.md) for exactly what is and isn't verified.
+
+## The interaction, in five frames
+
+These are real screenshots from the automated walkthrough, using the built-in **Demo** provider
+(a deterministic script, not AI, and labelled as such everywhere it writes).
+
+| | |
+|---|---|
+| **1. Type a question anywhere.** Double-click, type, press `Ctrl/⌘ + Enter`. | **2. The answer lands beside it.** Lead line, a visible assumption, a small calculation. All of it editable. |
+| <img src="docs/screenshots/01-question.png" width="440" alt="A question typed on an empty board"/> | <img src="docs/screenshots/02-first-answer.png" width="440" alt="The first answer placed below the question"/> |
+| **3. Circle the step you don't follow.** A rough loop and "Why these weights?" is enough; you don't select anything. | **4. Change a number and ask again.** Edit `[8, 4]` to `[8, 12]`, write "Same weights?". The output is recomputed and the old result is flagged. |
+| <img src="docs/screenshots/03-loop-followup.png" width="440" alt="A loop around one line and a local derivation"/> | <img src="docs/screenshots/04-counterfactual.png" width="440" alt="A counterfactual answer with a Check note"/> |
+
+**5. Sketch your own reading and have it compared.** "So Q is the information returned?" gets two
+aligned columns with the same inputs and one changed assumption.
+
+<p align="center"><img src="docs/screenshots/05-alternatives.png" width="760" alt="Two aligned columns comparing two weightings"/></p>
+
+One undo removes exactly one contribution. Redo restores it without another model call. Reload and
+it is all still there.
+
+## What the model sees
+
+On Ask, the app sends the focused region twice over: as **structured objects** (exact text, IDs,
+bindings, who wrote what) and as a **rendered image** (so a loop, an arrow or a question mark keeps
+its spatial meaning). The image is drawn by the same code as the board, minus everything that
+isn't yours.
+
+| On screen | Sent to the model |
+|---|---|
+| <img src="docs/screenshots/crop-live.png" width="420" alt="A region of the live board"/> | <img src="docs/screenshots/crop-model.png" width="420" alt="The same region as rendered for the model: no grid, selection or controls"/> |
+
+**Document menu → Preview what is sent** shows the exact payload before anything leaves.
+
+## It leaves your work alone
+
+| Dense board | Failure |
+|---|---|
+| <img src="docs/screenshots/06-dense-board.png" width="440" alt="An answer placed outside a crowded area"/> | <img src="docs/screenshots/07-failure-state.png" width="440" alt="A provider limit notice with Retry; the board is unchanged"/> |
+| Answers are measured with the real fonts and placed in free space. Nothing existing is moved, resized or covered. | A failed, stale, cancelled or malformed reply changes nothing on the board. No partial answers. |
+
+Also in the box:
+
+- **Two cursors, one board.** The agent has its own labelled pointer that stays anchored to what
+  you asked about while you keep working elsewhere. It never moves your camera or selection.
+- **Honest authorship.** Select anything and ask "Who changed this?": *Created by Claude · Moved by
+  you · Text unchanged.* Stamps survive moving, rewriting, duplicating, undo, reload and export.
+- **A real editor.** Freehand ink, text with `**bold**`, `` `code` `` and `$TeX$`, rectangles,
+  ellipses, bound arrows, grouping, duplicate, marquee, resize, infinite pan and zoom.
+- **Local first.** Autosave to IndexedDB, JSON export/import validated before it touches your board.
+
+## Quick start
+
+Requires Node 22+.
+
+```bash
+npm ci
+npm run dev        # bridge on 127.0.0.1:8787 + Vite on http://127.0.0.1:5173
+```
+
+Open <http://127.0.0.1:5173> and try the Demo walkthrough:
+
+1. Double-click the canvas, type `Why do we need separate Q and V in attention?`, press **Ctrl/⌘ + Enter**.
+2. Press **P**, draw a loop around `Softmax gives weights [0.75, 0.25].`, press **V**, double-click
+   beside it, type `Why these weights?`, press **Ctrl/⌘ + Enter**.
+3. Double-click `Values are [8, 4].`, change it to `[8, 12]`, click away. Type `Same weights?`
+   nearby and ask.
+4. Type `so Q is the information returned?` and ask.
+5. **Ctrl/⌘ + Z**, **Ctrl/⌘ + Shift + Z**, reload.
+
+Anything else you ask the Demo provider gets a single note saying the example needs a live model.
+
+## Using a live model
+
+The running whiteboard has its own inference adapter: a loopback Node bridge that calls the
+**Claude Agent SDK for TypeScript** (`@anthropic-ai/claude-agent-sdk` 0.3.348) with one fresh,
+short-lived query per Ask. Set these in the **server** environment (a `.env` file is not loaded
+automatically; see `.env.example`):
+
+```bash
+npm run probe:live                                       # opt-in check first; calls the provider, may cost money
+BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BOARD_PROVIDER` | `fixture` | `fixture` (Demo) or `claude` (live). |
+| `BOARD_MODEL` | SDK default | Optional model override. |
+| `BOARD_TIMEOUT_MS` | `75000` | End-to-end budget per Ask. |
+| `BOARD_PORT` | `8787` | Loopback port for the bridge. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | – | Provider credentials. `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` are also recognised. |
+| `BOARD_ALLOW_CLI_LOGIN` | unset | Set to `1` only if you deliberately want the bridge to use this machine's Claude Code login. It is never assumed. |
+
+With `BOARD_PROVIDER=claude` and no credentials, the status chip reads **Unavailable** and Ask says
+so. A live failure never falls back to a Demo answer.
+
+**How the adapter is locked down** (`server/providers/claudeAgent.ts`): built-in tools disabled, no
+settings sources, MCP servers, plugins, hooks, skills or sub-agents, an empty temporary working and
+config directory, an explicit environment allowlist, schema-constrained output, three turns at
+most. The SDK's init metadata is inspected on every call and the request fails closed if any tool
+other than the internal structured-output tool is present. The only effect a model response can
+have is the insertion of validated board objects.
+
+## Privacy and data flow
+
+```
+canvas input -> document commands -> versioned board -> IndexedDB (this browser only)
+                                         |
+              Ask (explicit only) -> focus + crop -> POST /api/ask (loopback) -> provider
+                                         |
+                    validated proposal -> measure + place -> one undoable transaction
+```
+
+- Nothing is sent until you press Ask. No background calls, no analytics.
+- An Ask sends only the focused region (text, outlines, one or two PNG crops) and your optional
+  starting-point note. In Demo mode it never leaves the machine. The first Live Ask in a browser
+  asks for confirmation.
+- The bridge binds to `127.0.0.1`, checks `Host` and `Origin`, accepts JSON only, caps payloads at
+  7 MiB and runs one request at a time. Don't expose it publicly: it is an unauthenticated proxy to
+  your provider credentials.
+- Credentials live only in the server process environment. Logs record timings, sizes and status
+  codes, never content.
+
+Boards live in this browser's IndexedDB (database `agent-whiteboard`). Back up with **Document menu
+→ Export JSON**. An import replaces the board only after it validates, and the replaced board is
+kept as a recovery copy. If the same board is open in two tabs, the stale tab refuses to overwrite.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Bridge and Vite dev server together; `/api` is proxied same-origin. |
+| `npm run build` / `npm run preview` | Production bundle, then one loopback origin serving `dist/` and `/api` on `:8787`. |
+| `npm run typecheck` / `npm run lint` | Strict `tsc`, ESLint. |
+| `npm test` | Vitest unit suite. No network. |
+| `npm run test:e2e` | Playwright acceptance suite against a production build with the Demo provider. |
+| `npm run probe:crop` | Crop-fidelity experiment; regenerates `tests/fixtures/probe/*.png`. |
+| `npm run probe:live` | **Opt-in, may incur cost.** Paired-image grounding, text-only, cancellation, malformed output. |
+
+Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromium`, or set
+`PW_CHROMIUM_PATH` to an existing binary).
+
+## Keyboard
+
+| Action | Keys |
+|---|---|
+| Select / Draw / Text / Rectangle / Ellipse / Arrow | `V` `P` `T` `R` `O` `A` |
+| Ask · Stop | `Ctrl/⌘ + Enter` · `Esc` |
+| Pan | hold `Space` and drag, middle-drag, or scroll |
+| Zoom · Fit all · Fit selection | `Ctrl/⌘ + wheel`, `+` / `−` · `Shift+1` · `Shift+2` |
+| Undo · Redo | `Ctrl/⌘ + Z` · `Ctrl/⌘ + Shift + Z` |
+| Duplicate · Group · Ungroup · Delete | `Ctrl/⌘ + D` · `Ctrl/⌘ + G` · `Ctrl/⌘ + Shift + G` · `Delete` |
+| Edit text · nudge | double-click or `Enter` · arrow keys (`Shift` for 16) |
+
+## Code map
+
+| Path | Owns |
+|---|---|
+| `shared/contracts.ts` | Request, proposal, status and error schemas; limits; `checkProposal`. Used by both sides. |
+| `src/board/` | Document schema, pure commands, history, geometry and hit tests. No DOM. |
+| `src/editor/` | Store, the single dispatcher, pointer state machine, keyboard. |
+| `src/render/` | SVG marks, text/math HTML, measurement, the model-crop renderer. |
+| `src/agent/` | Focus resolution, request builder, layout and placement, run lifecycle. |
+| `src/storage/` | IndexedDB, coalesced saves, conflict detection. |
+| `src/ui/` | Canvas, floating controls, dialogs. |
+| `server/` | Loopback bridge, versioned prompt, Demo and Claude Agent SDK providers. |
+| `tests/` | Unit tests, Playwright specs, probe fixtures. |
+
+## Where it departs from the brief's defaults
+
+- **"Recent" comes from item stamps**, not a separate edit list, so it survives reload and can't
+  mistake undo or redo for a new question.
+- **Crops go through an SVG `foreignObject`** with the same markup, CSS and embedded fonts as the
+  live board. Verified in Chromium only; Safari is known to block this technique.
+- **Undo is linear**, and text always stacks above vector marks.
+- **A leader that would cross text is omitted** and the link is kept as a `relatesTo` hint. In the
+  Demo walkthrough this happens often, so answers sit beside their target without a drawn line.
+
+More: the build brief is [`docs/BRIEF.md`](docs/BRIEF.md), milestone status is in
+[`PROGRESS.md`](PROGRESS.md), and known limitations are listed in [`VERIFICATION.md`](VERIFICATION.md).

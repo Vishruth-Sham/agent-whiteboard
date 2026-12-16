@@ -1,0 +1,106 @@
+{
+  "note": "Measured in headless Chromium inside a shared CI-style container (software rendering, no GPU). These are NOT development-laptop numbers; the brief §18.4 targets (p95 frame < 25 ms, feedback < 100 ms, crop < 500 ms, placement < 200 ms) are for a typical laptop and still need measuring there.",
+  "environment": {
+    "browser": "chromium 158.0.8127.88 (headless)",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "cpus": 4,
+    "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "memoryGb": 16,
+    "platform": "linux 6.18.44-fc-v2641",
+    "measuredAt": "2026-12-16T08:56:07.657Z"
+  },
+  "board": {
+    "textAndShapes": 300,
+    "connectors": 100,
+    "strokes": 100,
+    "strokePoints": 100,
+    "total": 500,
+    "loadedVia": "Import JSON file input (real validation + replace path)",
+    "seed": 20240501
+  },
+  "importAndFirstPaintMs": 709,
+  "frames": {
+    "unit": "ms between requestAnimationFrame callbacks during 180 pointer moves",
+    "fitAllVisible": {
+      "zoom": 0.22,
+      "pan": {
+        "p50": 16.7,
+        "p95": 16.8,
+        "max": 16.8,
+        "frames": 181
+      },
+      "drag": {
+        "p50": 16.7,
+        "p95": 16.7,
+        "max": 16.8,
+        "frames": 176
+      }
+    },
+    "zoom100": {
+      "renderedTexts": 9,
+      "pan": {
+        "p50": 16.7,
+        "p95": 16.7,
+        "max": 16.8,
+        "frames": 192
+      },
+      "drag": {
+        "p50": 16.7,
+        "p95": 16.7,
+        "max": 16.8,
+        "frames": 177
+      }
+    }
+  },
+  "invocation": {
+    "feedbackMs": 22.9,
+    "feedbackPaintedMs": 26.9,
+    "agentCursorMs": 23,
+    "preparationMs": 167.1,
+    "providerMs": 3.3,
+    "placementMs": 30.1
+  },
+  "cropPreparation": {
+    "warmPreviewRuns": [
+      {
+        "ms": 61.2,
+        "objects": 3,
+        "bytes": 100215,
+        "px": "1016x871"
+      },
+      {
+        "ms": 37.5,
+        "objects": 3,
+        "bytes": 100215,
+        "px": "1016x871"
+      },
+      {
+        "ms": 32.8,
+        "objects": 3,
+        "bytes": 100215,
+        "px": "1016x871"
+      },
+      {
+        "ms": 42,
+        "objects": 3,
+        "bytes": 100215,
+        "px": "1016x871"
+      },
+      {
+        "ms": 35.8,
+        "objects": 3,
+        "bytes": 100215,
+        "px": "1016x871"
+      }
+    ],
+    "firstRunIncludesFontEmbedding": "invocation.preparationMs above is the cold first crop of the session",
+    "large1600x1000": {
+      "ms": 125.9,
+      "px": "1600x1000",
+      "bytes": 219807
+    }
+  }
+}

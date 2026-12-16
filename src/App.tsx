@@ -3,6 +3,8 @@ import { previewRequest, refreshStatus } from './agent/run.ts'
 import { fitAll, saver } from './editor/actions.ts'
 import { onBlur, onKeyDown, onKeyUp } from './editor/keyboard.ts'
 import { getState, notify, setState, subscribe, useEditor } from './editor/store.ts'
+import type { Id, Rect } from './board/types.ts'
+import { renderCrop } from './render/crop.ts'
 import { bumpFonts, getFontVersion, onFontsChanged } from './render/measure.ts'
 import { getMeta, loadCurrent, setMeta } from './storage/db.ts'
 import { BoardView } from './ui/BoardView.tsx'
@@ -42,7 +44,8 @@ export function App() {
     void document.fonts?.ready.then(bumpFonts)
     document.fonts?.addEventListener?.('loadingdone', bumpFonts)
     // Persist the view separately from the document, debounced.
-    let cam = getState().camera, t: ReturnType<typeof setTimeout> | undefined
+    // `cam` starts null so the first view is stored too: a board that was never panned reopens where it was left, not re-fitted.
+    let cam: ReturnType<typeof getState>['camera'] | null = null, t: ReturnType<typeof setTimeout> | undefined
     const offView = subscribe(() => {
       const s = getState()
       if (s.camera === cam || !s.ready) return
@@ -76,4 +79,4 @@ export function App() {
 }
 
 // Read-only hooks for browser tests and debugging. No credentials or model output live here.
-;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest }
+;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, renderCrop: (ids: Id[], rect: Rect) => renderCrop(getState().board, ids, rect) }

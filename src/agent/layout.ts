@@ -148,15 +148,46 @@ export function compose(p: Proposal, m: Measurer, opts: { stack?: boolean } = {}
     }
   }
   const made: Composition['internal'] = []
+  const local: Board = { schemaVersion: 1, id: 'compose', title: '', revision: 0, items: {}, order: [], recentChanges: [] }
+  for (const d of items) { local.items[d.id] = draft(d); local.order.push(d.id) }
+  const allRects = [...blocks.values()].map((v) => v.rect)
+  const edgeL = Math.min(...allRects.map((r) => r.x)), edgeR = Math.max(...allRects.map((r) => r.x + r.w))
   for (const l of internal) {
     const a = blocks.get(l.from.slice(4))!, b = blocks.get(l.to.slice(4))!
-    const arrow = linkArrow(l, { type: 'bound', itemId: a.bindId, side: 'auto' }, { type: 'bound', itemId: b.bindId, side: 'auto' })
-    items.push(arrow)
-    made.push({ link: l, id: arrow.id })
+    const ca = centre(a.rect), cb = centre(b.rect)
+    const lab = l.label ? m.label(l.label) : { w: 0, h: 0 }
+    // A link that skips over a block goes round it: through the column gutter, or outside its own column.
+    const col = byKey.get(l.from.slice(4))!.c, sameCol = col === byKey.get(l.to.slice(4))!.c
+    const mid = !sameCol ? (colX[1] ?? 0) - (colGap[0] ?? 0) / 2 : nCols > 1 && col === 0 ? edgeL - 24 - lab.w : edgeR + 24 + lab.w
+    const routes: Point[][] = [[], [{ x: mid, y: ca.y }, { x: mid, y: cb.y }]]
+    let pick: { arrow: Extract<ItemDraft, { kind: 'arrow' }>; hits: number } | null = null
+    for (const bends of routes) {
+      const arrow = linkArrow(l, { type: 'bound', itemId: a.bindId, side: 'auto' }, { type: 'bound', itemId: b.bindId, side: 'auto' }, bends)
+      const full = draft(arrow) as ArrowItem
+      const pts = arrowPoints(full, local, m)
+      const lb = arrowLabelBox(full, pts, m)
+      let hits = 0
+      for (const v of blocks.values()) {
+        const r = pad(v.rect, -1)
+        let hit = !!lb && intersects(lb, r)
+        if (v !== a && v !== b) for (let i = 1; i < pts.length && !hit; i++) hit = segmentHitsRect(pts[i - 1]!, pts[i]!, r)
+        if (hit) hits++
+      }
+      if (!pick || hits < pick.hits) pick = { arrow, hits }
+      if (!hits) break
+    }
+    items.push(pick!.arrow)
+    local.items[pick!.arrow.id] = draft(pick!.arrow)
+    local.order.push(pick!.arrow.id)
+    made.push({ link: l, id: pick!.arrow.id })
   }
-  const w = (colX[nCols - 1] ?? 0) + (colW[nCols - 1] ?? 0)
-  const h = (rowY[nRows - 1] ?? 0) + (rowH[nRows - 1] ?? 0)
-  return { items, size: { w, h }, blocks, internal: made, external, stacked }
+  // The union includes local arrows and their labels (§12.1.4); re-base so its top-left stays (0,0).
+  const u = union(local.order.map((id) => boundsOf(local.items[id]!, local, m)))!
+  if (u.x !== 0 || u.y !== 0) {
+    for (let i = 0; i < items.length; i++) items[i] = shiftDraft(items[i]!, -u.x, -u.y)
+    for (const v of blocks.values()) v.rect = translate(v.rect, -u.x, -u.y)
+  }
+  return { items, size: { w: u.w, h: u.h }, blocks, internal: made, external, stacked }
 }
 
 function linkArrow(l: Link, from: Endpoint, to: Endpoint, bends: Point[] = []): Extract<ItemDraft, { kind: 'arrow' }> {
@@ -337,6 +368,10 @@ export function layoutProposal(p: Proposal, input: PlaceInput): Laid {
       tc = centre(boundsOf(target, temp, m))
     }
     const routes: Point[][] = [[], [{ x: tc.x, y: bc.y }], [{ x: bc.x, y: tc.y }], [{ x: (bc.x + tc.x) / 2, y: bc.y }, { x: (bc.x + tc.x) / 2, y: tc.y }], [{ x: bc.x, y: (bc.y + tc.y) / 2 }, { x: tc.x, y: (bc.y + tc.y) / 2 }]]
+    // Gutter routes: leave the answer sideways (or up/down), travel in the clear strip beside it, then enter the target.
+    const cb = { x: dx, y: dy, w: comp.size.w, h: comp.size.h }
+    for (const gx of [cb.x - GAP / 2, cb.x + cb.w + GAP / 2]) routes.push([{ x: gx, y: bc.y }, { x: gx, y: tc.y }])
+    for (const gy of [cb.y - GAP / 2, cb.y + cb.h + GAP / 2]) routes.push([{ x: bc.x, y: gy }, { x: tc.x, y: gy }])
     let bestRoute: { arrow: Extract<ItemDraft, { kind: 'arrow' }>; score: [number, number, number] } | null = null
     for (const bends of routes) {
       const arrow = linkArrow(l, newIsFrom ? blockEnd : targetEnd, newIsFrom ? targetEnd : blockEnd, newIsFrom ? bends : [...bends].reverse())
