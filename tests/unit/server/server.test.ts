@@ -142,6 +142,7 @@ describe('GET /api/status', () => {
     expect(selectProvider({}).status.mode).toBe('demo')
     expect(selectProvider({ BOARD_PROVIDER: 'fixture' }).provider).toBeInstanceOf(FixtureProvider)
     expect(selectProvider({ BOARD_PROVIDER: 'claude' })).toMatchObject({ provider: null, status: { mode: 'unavailable' } })
+    expect(selectProvider({ BOARD_PROVIDER: 'codex' })).toMatchObject({ status: { mode: 'live', providerLabel: 'Codex' } })
     const live = selectProvider({ BOARD_PROVIDER: 'claude', ANTHROPIC_API_KEY: 'k' })
     expect(live.status).toMatchObject({ mode: 'live', configured: true })
     expect(live.provider?.label).toBe('Claude')

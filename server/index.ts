@@ -23,6 +23,7 @@ import {
   type Status,
 } from '../shared/contracts.ts'
 import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/claudeAgent.ts'
+import { CodexExecProvider } from './providers/codexExec.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
 
 export const DEFAULT_PORT = 8787
@@ -95,6 +96,20 @@ export function selectProvider(env: Env = process.env): Selection {
       },
     }
   }
+  if (which === 'codex') {
+    const provider = new CodexExecProvider({ env })
+    return {
+      provider,
+      status: {
+        protocol: PROTOCOL,
+        mode: 'live',
+        providerLabel: provider.label,
+        providerName: provider.name,
+        configured: true,
+        detail: 'Asking sends the focused part of the board to Codex, using the Codex CLI login.',
+      },
+    }
+  }
   return {
     provider: null,
     status: {
@@ -103,7 +118,7 @@ export function selectProvider(env: Env = process.env): Selection {
       providerLabel: 'AI',
       providerName: 'Unknown provider',
       configured: false,
-      detail: 'BOARD_PROVIDER must be "fixture" or "claude".',
+      detail: 'BOARD_PROVIDER must be "fixture", "claude" or "codex".',
     },
   }
 }

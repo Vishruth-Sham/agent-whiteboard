@@ -1,0 +1,187 @@
+/**
+ * Live provider: the Codex CLI run headless (`codex exec`). One fresh, ephemeral run per
+ * invocation in an empty throwaway directory with a read-only sandbox, user config and
+ * rules ignored, and the reply constrained by `--output-schema`. Authentication is the
+ * CLI's own login (ChatGPT sign-in or OPENAI_API_KEY), read from CODEX_HOME.
+ *
+ * Unlike the Claude adapter, the Codex CLI cannot be started with zero tools: its shell
+ * tool exists but runs inside a read-only sandbox rooted in an empty directory, and the
+ * prompt tells the model it has no tools. The reply is still only ever a Proposal.
+ */
+import { spawn } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { BoardError, type AskRequest, type BoardProvider, type Proposal } from '../../shared/contracts.ts'
+import { PROPOSAL_JSON_SCHEMA, SYSTEM_PROMPT, buildUserContent } from '../prompt.ts'
+import { parseStrictJsonObject, type Env } from './claudeAgent.ts'
+
+/** Result of one CLI run. stdout and stderr stay inside this module. */
+export type RunResult = { code: number | null; stdout: string; stderr: string }
+
+/** Runs `codex` with the given args, stdin and env. Injectable for contract tests. */
+export type RunFn = (
+  args: string[],
+  opts: { stdin: string; env: Record<string, string>; cwd: string; signal: AbortSignal },
+) => Promise<RunResult>
+
+/** Variables the subprocess may inherit. */
+const ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'LANG',
+  'CODEX_HOME',
+  'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+] as const
+
+export function buildCodexEnv(env: Env): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const k of ENV_KEYS) {
+    const v = env[k]
+    if (typeof v === 'string' && v !== '') out[k] = v
+  }
+  return out
+}
+
+/**
+ * OpenAI structured outputs require every object to list all its properties as required
+ * and to forbid extra ones. Optional fields become nullable-required; the null is
+ * stripped again before validation, so the board sees the original shape.
+ */
+export function strictSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(strictSchema)
+  if (typeof schema !== 'object' || schema === null) return schema
+  const s: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(schema)) s[k] = strictSchema(v)
+  if (s.type === 'object' && s.properties && typeof s.properties === 'object') {
+    const props = s.properties as Record<string, unknown>
+    const required = new Set(Array.isArray(s.required) ? (s.required as string[]) : [])
+    for (const key of Object.keys(props)) {
+      if (!required.has(key)) props[key] = { anyOf: [props[key], { type: 'null' }] }
+    }
+    s.required = Object.keys(props)
+    s.additionalProperties = false
+  }
+  return s
+}
+
+/** Remove the nulls that strictSchema allowed for optional fields. */
+export function dropNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropNulls)
+  if (typeof value !== 'object' || value === null) return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) if (v !== null) out[k] = dropNulls(v)
+  return out
+}
+
+type ErrorHint = 'AUTH' | 'RATE_LIMIT' | null
+
+/** Classify CLI output by its text without ever passing the text on. */
+export function hintFromOutput(text: string): ErrorHint {
+  if (/\b(401|403)\b|unauthori[sz]ed|not logged in|codex login|api key|authenticat/i.test(text)) return 'AUTH'
+  if (/\b429\b|rate.?limit|usage limit|quota|too many requests/i.test(text)) return 'RATE_LIMIT'
+  return null
+}
+
+const defaultRun: RunFn = (args, { stdin, env, cwd, signal }) =>
+  new Promise((resolve, reject) => {
+    const child = spawn('codex', args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], signal })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
+    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+    child.on('error', reject)
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
+    child.stdin.end(stdin)
+  })
+
+export type CodexExecOptions = { run?: RunFn; env?: Env }
+
+export class CodexExecProvider implements BoardProvider {
+  readonly label = 'Codex'
+  readonly name = 'Codex CLI (headless)'
+  private readonly run: RunFn
+  private readonly env: Env
+
+  constructor(opts: CodexExecOptions = {}) {
+    this.run = opts.run ?? defaultRun
+    this.env = opts.env ?? process.env
+  }
+
+  async propose(input: AskRequest, signal: AbortSignal): Promise<Proposal> {
+    if (signal.aborted) throw new BoardError('CANCELLED')
+    const root = await mkdtemp(join(tmpdir(), 'board-codex-'))
+    const cwd = join(root, 'cwd')
+    try {
+      await mkdir(cwd)
+      const schemaPath = join(root, 'schema.json')
+      const outPath = join(root, 'last.txt')
+      await writeFile(schemaPath, JSON.stringify(strictSchema(PROPOSAL_JSON_SCHEMA)))
+
+      const content = buildUserContent(input)
+      const text = content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n\n')
+      const images: string[] = []
+      let n = 0
+      for (const b of content) {
+        if (b.type !== 'image') continue
+        const p = join(root, `crop-${++n}.png`)
+        await writeFile(p, Buffer.from(b.source.data, 'base64'))
+        images.push(p)
+      }
+
+      const model = this.env.BOARD_MODEL?.trim()
+      const args = [
+        'exec',
+        '--ephemeral',
+        '--skip-git-repo-check',
+        '--ignore-user-config',
+        '--ignore-rules',
+        '--sandbox',
+        'read-only',
+        '--color',
+        'never',
+        '-C',
+        cwd,
+        '--output-schema',
+        schemaPath,
+        '-o',
+        outPath,
+        ...(model ? ['-m', model] : []),
+        ...images.flatMap((p) => ['-i', p]),
+        '-',
+      ]
+      const stdin = `${SYSTEM_PROMPT}\n\nYou have no tools here: do not run commands or read files. Answer from this message and the attached images only.\n\n${text}`
+
+      let res: RunResult
+      try {
+        res = await this.run(args, { stdin, env: buildCodexEnv(this.env), cwd, signal })
+      } catch (err) {
+        if (signal.aborted) throw new BoardError('CANCELLED')
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') throw new BoardError('NOT_CONFIGURED')
+        throw new BoardError('PROVIDER', true)
+      }
+      if (signal.aborted) throw new BoardError('CANCELLED')
+      if (res.code !== 0) {
+        const hint = hintFromOutput(`${res.stderr}\n${res.stdout}`)
+        if (hint === 'AUTH') throw new BoardError('AUTH', false)
+        if (hint === 'RATE_LIMIT') throw new BoardError('RATE_LIMIT', true)
+        throw new BoardError('PROVIDER', true)
+      }
+      const last = await readFile(outPath, 'utf8').catch(() => '')
+      if (!last.trim()) throw new BoardError('INVALID_PROPOSAL', true)
+      return dropNulls(parseStrictJsonObject(last)) as Proposal
+    } finally {
+      await rm(root, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
