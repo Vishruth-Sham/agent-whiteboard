@@ -126,6 +126,17 @@ Type or say a short instruction and Ask, and the board does it at once without c
 away; a new board keeps the previous one as a recovery copy. Anything longer or not matching a
 command goes to the model as usual (`src/editor/commands.ts`).
 
+### Spatial awareness and editing
+
+The image sent to the model carries a faint labelled world-coordinate grid and a small ID tag on
+every object, and the request lists the visible area and the empty rectangles in it. The model may
+choose where its answer goes (`at`); the board keeps that spot if nothing would overlap, otherwise
+it moves the answer to the nearest free place. Follow-ups can change what is already there with
+`edits` (delete, update text, move) and rewire the remaining objects, so "remove the residual
+connections" edits the diagram in place instead of drawing a second one. The last few questions
+and answers on the board are sent as conversation context, and a typed follow-up includes the
+previous answer while it is on screen. One ⌘Z undoes a whole answer, edits included.
+
 ### Developer panel
 
 Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the

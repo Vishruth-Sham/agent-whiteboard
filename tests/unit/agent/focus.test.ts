@@ -137,7 +137,8 @@ describe('resolveFocus', () => {
     const far = new Session()
     far.agent([box('frame', -3000, -3000, 8000, 8000, { style: agentStyle() }), agentText('ans', 100, 500, 'the answer')])
     far.add([text('q', 100, 100, 'why?')])
-    expect(focusOf(far.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'ans'])
+    // Frame and text are one previous answer and part of it is on screen: the follow-up carries all of it.
+    expect(focusOf(far.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'frame', 'ans'])
     const close = new Session()
     close.agent([box('frame', -300, -300, 1000, 1200, { style: agentStyle() }), agentText('ans', 100, 500, 'the answer')])
     close.add([text('q', 100, 100, 'why?')])

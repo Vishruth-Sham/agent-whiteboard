@@ -190,7 +190,7 @@ export function compose(p: Proposal, m: Measurer, opts: { stack?: boolean } = {}
   return { items, size: { w: u.w, h: u.h }, blocks, internal: made, external, stacked }
 }
 
-function linkArrow(l: Link, from: Endpoint, to: Endpoint, bends: Point[] = []): Extract<ItemDraft, { kind: 'arrow' }> {
+export function linkArrow(l: Link, from: Endpoint, to: Endpoint, bends: Point[] = []): Extract<ItemDraft, { kind: 'arrow' }> {
   const a: Extract<ItemDraft, { kind: 'arrow' }> = {
     id: newId('i'),
     kind: 'arrow',

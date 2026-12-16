@@ -12,7 +12,7 @@ import { commit, commitEditing, editingRect, env, fitIds, hooks, previousSource 
 import { parseCommand, runCommand } from '../editor/commands.ts'
 import { getState, notify, setState, subscribe, viewportWorld, type NoticeAction } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
-import { freeRegions, isFree, layoutProposal } from './layout.ts'
+import { freeRegions, isFree, layoutProposal, linkArrow } from './layout.ts'
 import { resolveFocus, type Focus } from './focus.ts'
 import { buildRequest } from './snapshot.ts'
 
@@ -293,14 +293,18 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
     const typing = editingRect()
     // Edits to existing objects first, so new blocks are placed around the board as it will be.
     const { changes: editChanges, board: edited, touched } = applyEdits(live.board, proposal.edits ?? [])
+    // Links between two existing objects (rewiring after an edit) are drawn directly, not composed.
+    const isBridge = (l: (typeof proposal.links)[number]) => l.from.startsWith('item:') && l.to.startsWith('item:')
+    const bridges = proposal.links.filter((l) => isBridge(l) && edited.items[l.from.slice(5)] && edited.items[l.to.slice(5)])
+      .map((l) => linkArrow(l, { type: 'bound', itemId: l.from.slice(5), side: 'auto' }, { type: 'bound', itemId: l.to.slice(5), side: 'auto' }))
     const laid = proposal.blocks.length
-      ? layoutProposal(proposal, { board: edited, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
+      ? layoutProposal({ ...proposal, links: proposal.links.filter((l) => !isBridge(l)) }, { board: edited, anchorId: proposal.anchorId, side: proposal.side, viewport: viewportWorld(live), measurer: env.measurer, ...(typing ? { reserved: [typing] } : {}) })
       : null
-    const newIds = laid?.items.map((d) => d.id) ?? []
+    const newIds = [...(laid?.items.map((d) => d.id) ?? []), ...bridges.map((d) => d.id)]
     // A follow-up that only edits keeps pointing at the surviving part of the earlier answer.
     const prev = live.board.lastApplied?.addedIds ?? []
     const addedIds = newIds.length ? newIds : [...new Set([...touched, ...prev])].filter((id) => edited.items[id])
-    const tx = commit([...editChanges, ...(laid ? create(laid.items) : [])], { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
+    const tx = commit([...editChanges, ...create([...(laid?.items ?? []), ...bridges])], { actorId: AGENT, label: `${label} answer`, runId, providerLabel: label, lastApplied: { runId, capturedRev: board.revision, addedIds } })
     if (!tx) throw new BoardError('INVALID_PROPOSAL', true)
     const asked = req.objects.filter((o) => req.focus.primaryIds.includes(o.id)).map((o) => o.source ?? `(${o.kind})`).join(' | ')
     const answered = [...proposal.blocks.map((b) => b.content), ...(proposal.edits ?? []).map((e) => (e.op === 'update' ? `changed ${e.id} to "${e.content}"` : `${e.op === 'delete' ? 'deleted' : 'moved'} ${e.id}`))].join(' / ')

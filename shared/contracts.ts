@@ -262,18 +262,21 @@ export type ProposalCheck = { ok: true; proposal: Proposal } | { ok: false; reas
 /**
  * Structural + semantic validation of a model proposal against the captured context.
  * Used identically by the bridge (before replying) and the browser (before placing).
- * Never repairs: any problem rejects the whole proposal.
+ * Never repairs, with one exception: an edit naming an unknown object is dropped. Any other
+ * problem rejects the whole proposal.
  */
 export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): ProposalCheck {
   const parsed = ProposalSchema.safeParse(raw)
   if (!parsed.success) return { ok: false, reason: 'schema' }
   const p = parsed.data
   if (!contextIds.has(p.anchorId)) return { ok: false, reason: 'anchor' }
-  const edits = p.edits ?? []
-  if (!p.blocks.length && !edits.length) return { ok: false, reason: 'empty' }
+  // An edit naming an object outside the context is dropped, not fatal: the rest of the change still stands.
+  const asked = p.edits?.length ?? 0
+  const edits = (p.edits ?? []).filter((e) => contextIds.has(e.id))
+  if (p.edits) p.edits = edits
+  if (!p.blocks.length && !edits.length) return { ok: false, reason: asked ? 'unresolved edit' : 'empty' }
   const edited = new Set<string>()
   for (const e of edits) {
-    if (!contextIds.has(e.id)) return { ok: false, reason: 'unresolved edit' }
     if (edited.has(e.id)) return { ok: false, reason: 'duplicate edit' }
     edited.add(e.id)
     if (e.op === 'update' && UNSAFE_MARKUP.test(e.content)) return { ok: false, reason: 'unsafe markup' }
@@ -304,7 +307,8 @@ export function checkProposal(raw: unknown, contextIds: ReadonlySet<string>): Pr
         newEnds++
       } else if (!contextIds.has(ref.slice(5)) || deleted.has(ref.slice(5))) return { ok: false, reason: 'unresolved item' }
     }
-    if (newEnds === 0) return { ok: false, reason: 'link between existing items' }
+    // Rewiring existing objects is only part of an edit ("remove the residual, connect A to B").
+    if (newEnds === 0 && !edits.length) return { ok: false, reason: 'link between existing items' }
     const k = `${l.from}>${l.to}`
     if (seenLinks.has(k)) return { ok: false, reason: 'duplicate link' }
     seenLinks.add(k)

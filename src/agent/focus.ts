@@ -209,7 +209,9 @@ export function resolveFocus(board: Board, input: FocusInput, m: Measurer): Focu
   // Only when it is still on screen: something the person is looking at, not distant history.
   // And only for a typed or spoken follow-up, not for a loop or selection that points at something specific.
   const followUp = primaryIds.every((id) => board.items[id]!.kind === 'text' && board.items[id]!.attribution.content.actorId === HUMAN)
-  if (followUp) for (const id of board.lastApplied?.addedIds ?? []) if (board.items[id] && itemTouchesRect(board.items[id]!, input.viewport, board, m)) add(id, nb * 1.5)
+  const last = (board.lastApplied?.addedIds ?? []).filter((id) => board.items[id])
+  // The whole answer, even the parts scrolled out of view, so it can be edited as one diagram.
+  if (followUp && last.some((id) => itemTouchesRect(board.items[id]!, input.viewport, board, m))) for (const id of last) add(id, nb * 1.5)
   // One hop along connectors: arrows touching the focus bring both ends; ends bring their arrows.
   const hop = (id: Id) => {
     const it = board.items[id]!

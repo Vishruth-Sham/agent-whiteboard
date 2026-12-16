@@ -196,6 +196,8 @@ describe('edits to existing objects', () => {
   it('rejects edits outside the scene, duplicates, unsafe text and links to deleted items', () => {
     const reason = (p: unknown) => { const c = checkProposal(p, ids); return c.ok ? 'ok' : c.reason }
     expect(reason({ ...base, edits: [{ op: 'delete', id: 'nope' }] })).toBe('unresolved edit')
+    const kept = checkProposal({ ...base, edits: [{ op: 'delete', id: 'nope' }, { op: 'delete', id: 'arr1' }] }, ids)
+    expect(kept.ok && kept.proposal.edits).toEqual([{ op: 'delete', id: 'arr1' }]) // unknown ids are dropped, the rest stands
     expect(reason({ ...base, edits: [{ op: 'delete', id: 'box1' }, { op: 'move', id: 'box1', dx: 1, dy: 1 }] })).toBe('duplicate edit')
     expect(reason({ ...base, edits: [{ op: 'update', id: 'box1', content: '<script>x</script>' }] })).toBe('unsafe markup')
     expect(reason({ ...base, blocks: [{ key: 'b', role: 'answer', visual: 'text', content: 'hi', row: 0, col: 0 }], links: [{ from: 'new:b', to: 'item:box1', label: '', style: 'arrow' }], edits: [{ op: 'delete', id: 'box1' }] })).toBe('unresolved item')
