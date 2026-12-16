@@ -58,6 +58,8 @@ export type EditorState = {
   fontVersion: number
   announce: string
   ready: boolean
+  /** Hold-to-talk transcript so far; null when not listening. */
+  listening: string | null
 }
 
 export const initialState = (): EditorState => ({
@@ -85,6 +87,7 @@ export const initialState = (): EditorState => ({
   fontVersion: 0,
   announce: '',
   ready: false,
+  listening: null,
 })
 
 let state = initialState()

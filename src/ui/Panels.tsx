@@ -155,5 +155,16 @@ export function NoticeBar() {
 export function Hint() {
   const empty = useEditor((s) => s.board.order.length === 0 && !s.editing && !s.preview && s.ready)
   if (!empty) return null
-  return <div className="hint" data-testid="hint">Draw or type anywhere. Press {MOD === '⌘' ? '⌘ Enter' : 'Ctrl Enter'} to ask.</div>
+  return <div className="hint" data-testid="hint">Draw or type anywhere. Press {MOD === '⌘' ? '⌘ Enter' : 'Ctrl Enter'} to ask, or hold M to speak.</div>
+}
+
+export function Listening() {
+  const text = useEditor((s) => s.listening)
+  if (text === null) return null
+  return (
+    <div className="listening" data-testid="listening" role="status">
+      <span className="listening-dot" aria-hidden="true" />
+      <span className="listening-text">{text || 'Listening… release M to ask'}</span>
+    </div>
+  )
 }

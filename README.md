@@ -118,6 +118,13 @@ BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev
 With `BOARD_PROVIDER=claude` and no credentials, the status chip reads **Unavailable** and Ask says
 so. A live failure never falls back to a Demo answer.
 
+### Speak to ask
+
+Hold **M** on the board, speak, and release to ask. The words are written on the board under the
+pointer and asked exactly as if typed and sent with ⌘/Ctrl Enter. Escape while holding cancels.
+It uses the browser's Web Speech API (Chrome or Safari; the browser asks for microphone access the
+first time, and Chrome sends the audio to its speech service).
+
 ### Codex (headless)
 
 `BOARD_PROVIDER=codex npm run dev` sends each Ask to `codex exec` (`server/providers/codexExec.ts`)

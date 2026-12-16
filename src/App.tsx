@@ -9,7 +9,7 @@ import { bumpFonts, getFontVersion, onFontsChanged } from './render/measure.ts'
 import { getMeta, loadCurrent, setMeta } from './storage/db.ts'
 import { BoardView } from './ui/BoardView.tsx'
 import { Dialogs } from './ui/Dialogs.tsx'
-import { DocMenu, Hint, InvokePanel, NoticeBar, Toolbar, ZoomPanel } from './ui/Panels.tsx'
+import { DocMenu, Hint, InvokePanel, Listening, NoticeBar, Toolbar, ZoomPanel } from './ui/Panels.tsx'
 
 async function boot(): Promise<void> {
   try {
@@ -71,6 +71,7 @@ export function App() {
       <Toolbar />
       <InvokePanel />
       <ZoomPanel />
+      <Listening />
       <NoticeBar />
       <Dialogs />
       <div className="sr-only" aria-live="polite" data-testid="announce">{announce}</div>
