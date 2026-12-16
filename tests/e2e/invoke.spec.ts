@@ -11,7 +11,7 @@ for (const vp of VIEWPORTS) {
       await openBoard(page)
       const before = await stats(page)
       await expect(page.getByTestId('hint')).toBeVisible()
-      await expect(page.getByTestId('hint')).toContainText('Ctrl Enter')
+      await expect(page.getByTestId('hint')).toContainText(process.platform === 'darwin' ? '⌘ Enter' : 'Ctrl Enter')
       await page.getByTestId('invoke').click()
       const notice = page.getByTestId('notice')
       await expect(notice).toBeVisible()

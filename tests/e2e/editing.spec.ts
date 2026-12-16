@@ -114,7 +114,7 @@ test('B16 use shortcuts inside native text input', async ({ page }) => {
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Delete')
   await page.keyboard.press('Shift+Digit1')
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Control+d')
   await page.keyboard.press('Control+g')
