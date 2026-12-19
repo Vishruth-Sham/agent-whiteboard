@@ -56,6 +56,8 @@ const LiveItemSchema = z.strictObject({
   to: End.optional(),
   /** ID of the box this text sits in, or of the group it belongs to. */
   in: IdSchema.optional(),
+  /** The person's freehand stroke, reduced to its corners: x1,y1,x2,y2,... so marks can be put exactly on it. */
+  pts: z.array(coord).max(32).optional(),
 })
 export type LiveItem = z.infer<typeof LiveItemSchema>
 
@@ -67,6 +69,8 @@ export const LiveRequestSchema = z.strictObject({
   said: z.string().max(LIVE_LIMITS.saidChars),
   /** The board text that holds a typed instruction, when there is one. */
   saidItemId: IdSchema.optional(),
+  /** True when the person spoke rather than typed, so a short answer can be spoken back. */
+  spoken: z.boolean().optional(),
   view: RectSchema,
   pointer: z.strictObject({ x: coord, y: coord }).optional(),
   selection: z.array(IdSchema).max(60),
@@ -85,8 +89,11 @@ export type LiveEvent =
   | { t: 'op'; op: LiveOp }
   /** A stroke still being written: what there is of it so far, so it can be drawn as it grows. */
   | { t: 'part'; stroke: PartialStroke }
-  | { t: 'done'; ms: number; firstMs: number | null; ops: number }
+  | { t: 'done'; ms: number; firstMs: number | null; ops: number; skipped?: number; tokens?: LiveUsage }
   | { t: 'error'; code: string; message: string }
+
+/** What the turn cost, as the provider counted it. `cached` is the part of `input` served from its prompt cache. */
+export type LiveUsage = { input: number; cached: number; output: number }
 
 export type PartialStroke = { d: string; x: number; y: number; scale: number; color?: string; width?: number }
 

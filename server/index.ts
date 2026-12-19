@@ -483,17 +483,21 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     const onClose = () => { if (!res.writableFinished) controller.abort() }
     res.on('close', onClose)
     let replyText = ''
+    let skipped = 0
     const parser = new OpParser(
       (op) => {
         firstMs ??= Date.now() - started
         emit({ t: 'op', op })
       },
-      (line, why) => trace('error', `Skipped a line (${why}): ${line.slice(0, 300)}`),
+      (line, why) => {
+        skipped++
+        trace('error', `Skipped a line (${why}): ${line.slice(0, 300)}`)
+      },
     )
     let code: ErrorCode | 'OK' = 'OK'
     try {
       let lastPart = 0
-      await live.turn(ask, controller.signal, (delta) => {
+      const tokens = await live.turn(ask, controller.signal, (delta) => {
         replyText += delta
         parser.push(delta)
         // A long stroke is shown while it is still being written, a few times a second.
@@ -506,7 +510,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
         emit({ t: 'part', stroke })
       }, devOn ? trace : undefined)
       parser.end()
-      emit({ t: 'done', ms: Date.now() - started, firstMs, ops: parser.count })
+      emit({ t: 'done', ms: Date.now() - started, firstMs, ops: parser.count, skipped, ...(tokens ? { tokens } : {}) })
     } catch (err) {
       code = err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success ? err.code : 'PROVIDER'
       // An interrupted reply ends mid-line: there is nothing whole left to read.

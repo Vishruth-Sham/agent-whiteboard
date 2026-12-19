@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { previewRequest, refreshStatus } from './agent/run.ts'
 import { liveAsk } from './agent/live.ts'
-import { fitAll, saver } from './editor/actions.ts'
+import { env, fitAll, saver } from './editor/actions.ts'
+import { arrowLabelBox, arrowPoints, boundsOf } from './board/geometry.ts'
 import { onBlur, onKeyDown, onKeyUp } from './editor/keyboard.ts'
 import { getState, notify, setState, subscribe, useEditor } from './editor/store.ts'
 import type { Id, Rect } from './board/types.ts'
@@ -88,5 +89,21 @@ export function App() {
   )
 }
 
+/** Where everything on the board actually is, measured as rendered. For the eval harness's layout checks. */
+function boardLayout() {
+  const { board } = getState()
+  return board.order.map((id) => {
+    const it = board.items[id]!
+    const line = it.kind === 'ink' ? it.points : it.kind === 'arrow' ? arrowPoints(it, board, env.measurer) : null
+    const label = it.kind === 'arrow' && line ? arrowLabelBox(it, line, env.measurer) : null
+    return {
+      id, kind: it.kind, by: it.createdBy, group: it.groupId ?? null, b: boundsOf(it, board, env.measurer),
+      ...(it.kind === 'text' ? { text: it.source } : {}), ...(line ? { line } : {}), ...(label ? { label } : {}),
+      ...(it.kind === 'arrow' ? { ends: [it.from, it.to].map((e) => (e.type === 'point' ? null : e.itemId)) } : {}),
+      ...(it.kind === 'ink' ? { filled: !!it.style.fill } : {}),
+    }
+  })
+}
+
 // Read-only hooks for browser tests and debugging. No credentials or model output live here.
-;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, liveAsk, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }) }
+;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, liveAsk, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }), layout: boardLayout }

@@ -16,5 +16,6 @@ export default tseslint.config(
     },
   },
   { files: ['tests/**'], rules: { '@typescript-eslint/no-explicit-any': 'off' } },
+  { files: ['evals/**'], languageOptions: { globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', window: 'readonly', document: 'readonly', localStorage: 'readonly', performance: 'readonly', TextDecoder: 'readonly', Response: 'readonly' } } },
   { files: ['scripts/**', '*.config.*', 'server/**', 'tests/**'], languageOptions: { globals: { process: 'readonly', console: 'readonly', Buffer: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', URL: 'readonly', fetch: 'readonly', AbortController: 'readonly' } } },
 )

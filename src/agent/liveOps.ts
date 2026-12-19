@@ -25,6 +25,8 @@ export type OpResult =
 
 const FONT = { small: 14, normal: 18, large: 26 } as const
 const BOX_PAD = 10
+/** Text given without a width is meant as one line: it only wraps when it is very long. */
+const NO_WRAP = 760
 
 export function resolveRef(ref: string, board: Board, ctx: LiveCtx): Id | null {
   if (Object.hasOwn(board.items, ref)) return ref
@@ -137,7 +139,7 @@ export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' }>, board: Boa
     }
     case 'text': {
       const draft: Extract<ItemDraft, { kind: 'text' }> = {
-        id: newId('i'), kind: 'text', at: { x: op.x + ox, y: op.y + oy }, width: op.math ? 2400 : op.w ?? 320, source: op.text,
+        id: newId('i'), kind: 'text', at: { x: op.x + ox, y: op.y + oy }, width: op.math ? 2400 : op.w ?? NO_WRAP, source: op.text,
         format: op.math ? 'math' : 'rich', fontSize: FONT[op.size ?? 'normal'], style: { ink: INK[op.color ?? 'blue'], strokeWidth: 1 },
       }
       // With "align", x and w describe the slot the text sits in.

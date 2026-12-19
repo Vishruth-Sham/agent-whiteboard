@@ -18,10 +18,49 @@ A text object or a sketch on the board is the question. The answer is ordinary b
 you can move, rewrite or contradict, and the next Ask sees what you changed. There is no sidebar,
 no transcript and no prompt box.
 
-> **Status.** The whole offline experience works and is covered by 438 unit tests and 44 browser
-> tests. The live-model adapter is implemented and contract-tested, but **no real model call has
-> been made yet**, because no provider credentials were available during the build. See
-> [`VERIFICATION.md`](VERIFICATION.md) for exactly what is and isn't verified.
+> **Status.** The offline experience is covered by 498 unit tests and the browser specs. The live
+> collaborator runs against a real model through the Codex CLI and is measured by the
+> [evals](evals/README.md) below. [`VERIFICATION.md`](VERIFICATION.md) records what the original
+> build did and did not verify.
+
+## A collaborator at the board, not a chatbot beside it
+
+<p align="center">
+  <img src="docs/showcase/demo.gif" alt="A person draws a triangle by hand and asks for its corners to be labelled; the collaborator labels them, then sketches a house and a tree beside it stroke by stroke, recolours the roof when asked, and writes a note where the person points" width="920"/>
+</p>
+
+That recording is one unedited session with the real model, sped up 1.6x. You talk or type, and it
+picks up the marker:
+
+- **It draws while it thinks.** The first mark lands about 3 seconds after you stop talking, and
+  each stroke grows on the board as the model writes it. Nothing waits for a finished answer.
+- **It works on your marks.** It reads what you drew by hand, labels the corners of *your*
+  triangle, finishes *your* diagram, and edits its own earlier drawing in place when you say
+  "make the roof red".
+- **"Here" means here.** Point with the cursor and say "write it right here".
+- **You can talk over it.** A new instruction stops the stroke in progress and takes over.
+  `Esc` stops it. One `⌘Z` takes back a whole turn.
+- **Everything it makes is yours.** Strokes, boxes, text and tables are ordinary board objects you
+  can move, restyle or erase. They are not an image.
+
+A chat assistant can hand you a picture or a file. It cannot stand at your whiteboard.
+
+<p align="center">
+  <img src="docs/showcase/gallery.png" alt="Nine boards drawn by the collaborator: a house with a garden, analytics screens, a checkout flow, the solar system, a comparison table, a bar chart, a landing page wireframe, a smiley drawn inside the person's own circle, and a bicycle" width="920"/>
+</p>
+
+### Measured, not claimed
+
+<p align="center">
+  <img src="docs/showcase/scores.svg" alt="Eval results by kind of request" width="760"/>
+</p>
+
+25 live cases covering sketches, diagrams, tables, charts, UI screens, quick questions, follow-up
+edits, hand-drawn input, pointing, handing over the marker and interrupting. Each board is checked
+three ways: did it do the right kind of thing, are there layout defects (measured on the board
+itself), and would a stronger vision model keep it. Full table in
+[`docs/showcase/eval-report.md`](docs/showcase/eval-report.md); how to run it in
+[`evals/README.md`](evals/README.md).
 
 ## The interaction, in five frames
 

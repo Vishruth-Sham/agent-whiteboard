@@ -12,7 +12,7 @@ import { LIVE_LIMITS, LiveOpSchema, LiveRequestSchema, type LiveEvent, type Live
 import { partialPolylines } from '../../shared/svgPoints.ts'
 import { INK } from './drawing.ts'
 import { translateItem, type Change, type Tx } from '../board/commands.ts'
-import { boundsOf, intersects, pad, rectDistance, toWorld, union } from '../board/geometry.ts'
+import { boundsOf, intersects, pad, rectDistance, simplify, toWorld, union } from '../board/geometry.ts'
 import { AGENT, newId, type Board, type Id, type Point, type Rect } from '../board/types.ts'
 import { commit, editingRect, env } from '../editor/actions.ts'
 import { getState, notify, setState, subscribe, viewportWorld } from '../editor/store.ts'
@@ -91,6 +91,12 @@ export function describeBoard(board: Board, view: Rect, selection: Id[]): Pick<L
       const from = end(it.from), to = end(it.to)
       if (from !== undefined) o.from = from
       if (to !== undefined) o.to = to
+    } else if (it.kind === 'ink' && it.createdBy !== 'agent') {
+      // Corners of the person's stroke, so a label or an addition can sit exactly on it.
+      let tol = Math.max(4, Math.max(b.w, b.h) / 14)
+      let pts = simplify(it.points, tol)
+      while (pts.length > 16) pts = simplify(it.points, (tol *= 1.6))
+      if (pts.length > 1) o.pts = pts.flatMap((p) => [round(p.x), round(p.y)])
     }
     return o
   })
@@ -118,6 +124,7 @@ async function buildRequest(r: Run, said: string, saidItemId: Id | null, at: Poi
     runId: r.runId,
     boardId: board.id,
     said: said.slice(0, LIVE_LIMITS.saidChars),
+    ...(r.voice ? { spoken: true } : {}),
     ...(saidItemId ? { saidItemId } : {}),
     view: roundRect(view),
     ...(at ? { pointer: { x: round(at.x), y: round(at.y) } } : {}),
