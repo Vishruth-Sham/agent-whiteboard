@@ -63,6 +63,58 @@ function centredLabel(box: { x: number; y: number; w: number; h: number }, text:
   return { draft: { ...probe, at: { x: box.x + (box.w - probe.width) / 2, y: box.y + (height - size.h) / 2 } }, height }
 }
 
+const CELL_PAD_X = 14
+const CELL_PAD_Y = 9
+const RULE = '#6B7280'
+
+/**
+ * A ruled table the way a person draws one: a header row, a line under it, lines between the
+ * columns, and every cell starting at its column's left edge. Column widths come from the
+ * measured text, so nothing is aligned by counting characters.
+ */
+function tableDrafts(op: Extract<LiveOp, { op: 'table' }>, ox: number, oy: number, m: Measurer): ItemDraft[] {
+  const n = op.cols.length
+  const fontSize = FONT[op.size ?? 'normal']
+  const ink = INK[op.color ?? 'blue']
+  const groupId = newId('g')
+  const grid = [op.cols, ...op.rows.map((r) => Array.from({ length: n }, (_, c) => r[c] ?? ''))]
+  const cell = (source: string, width: number) => ({ id: newId('i'), kind: 'text' as const, at: { x: 0, y: 0 }, source, format: 'rich' as const, fontSize, width, style: { ink, strokeWidth: 1 }, groupId })
+  const maxCol = op.w ? Math.max(60, op.w / n) * 1.6 : 300
+  // Natural width of each column, then squeezed in proportion when a total width was asked for.
+  let widths = Array.from({ length: n }, (_, c) => Math.max(40, ...grid.map((r) => (r[c]!.trim() ? Math.min(maxCol, m.text(cell(r[c]!, 2400)).w) : 0))) + CELL_PAD_X * 2)
+  const total = widths.reduce((a, b) => a + b, 0)
+  if (op.w && total > op.w) widths = widths.map((w) => Math.max(60, (w * op.w!) / total))
+  else if (op.w) widths = widths.map((w) => w + (op.w! - total) / n)
+  const drafts: ItemDraft[] = []
+  const x0 = op.x + ox
+  let y = op.y + oy
+  const line = (a: Point, b: Point, strokeWidth: number): ItemDraft => ({ id: newId('i'), kind: 'ink', points: [a, b], style: { ink: RULE, strokeWidth }, groupId })
+  const right = x0 + widths.reduce((a, b) => a + b, 0)
+  grid.forEach((row, r) => {
+    let x = x0
+    let h = 0
+    const placed: Extract<ItemDraft, { kind: 'text' }>[] = []
+    row.forEach((source, c) => {
+      if (source.trim()) {
+        const d = cell(source.trim(), widths[c]! - CELL_PAD_X * 2)
+        h = Math.max(h, m.text(d).h)
+        placed.push({ ...d, at: { x: x + (c === 0 ? 0 : CELL_PAD_X), y: y + CELL_PAD_Y } })
+      }
+      x += widths[c]!
+    })
+    h = Math.max(h, fontSize * 1.4)
+    drafts.push(...placed)
+    y += h + CELL_PAD_Y * 2
+    if (r === 0) drafts.push(line({ x: x0, y }, { x: right, y }, 1.8))
+  })
+  let x = x0
+  for (let c = 0; c < n - 1; c++) {
+    x += widths[c]!
+    drafts.push(line({ x, y: op.y + oy }, { x, y }, 1.2))
+  }
+  return drafts
+}
+
 export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' }>, board: Board, ctx: LiveCtx, m: Measurer): OpResult {
   const ox = ctx.origin?.x ?? 0, oy = ctx.origin?.y ?? 0
   const made = (drafts: ItemDraft[], name?: string): OpResult => {
@@ -83,11 +135,18 @@ export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' }>, board: Boa
       const shape: ItemDraft = { id: newId('i'), kind: op.shape === 'ellipse' ? 'ellipse' : 'rect', box, style: { ink, strokeWidth: 1.8, ...(op.fill ? { fill: FILL[op.fill] } : {}) }, groupId }
       return made(label ? [shape, label.draft] : [shape], op.id)
     }
-    case 'text':
-      return made([{
+    case 'text': {
+      const draft: Extract<ItemDraft, { kind: 'text' }> = {
         id: newId('i'), kind: 'text', at: { x: op.x + ox, y: op.y + oy }, width: op.math ? 2400 : op.w ?? 320, source: op.text,
         format: op.math ? 'math' : 'rich', fontSize: FONT[op.size ?? 'normal'], style: { ink: INK[op.color ?? 'blue'], strokeWidth: 1 },
-      }], op.id)
+      }
+      // With "align", x and w describe the slot the text sits in.
+      if (op.w !== undefined && !op.math && op.align === 'center') draft.align = 'center'
+      else if (op.w !== undefined && !op.math && op.align === 'right') draft.at = { x: draft.at.x + Math.max(0, op.w - m.text(draft).w), y: draft.at.y }
+      return made([draft], op.id)
+    }
+    case 'table':
+      return made(tableDrafts(op, ox, oy, m), op.id)
     case 'arrow': {
       const end = (e: (typeof op)['from']): Endpoint | null | 'later' => {
         if (typeof e !== 'string') return { type: 'point', p: { x: e[0] + ox, y: e[1] + oy } }

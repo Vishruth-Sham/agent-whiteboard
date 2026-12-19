@@ -58,8 +58,50 @@ describe('svg strokes', () => {
     expect(subs[1]!.closed).toBe(true)
     expect(subs[1]!.points.at(-1)).toEqual(subs[1]!.points[0])
   })
+  it('keeps straight edges straight: every corner is pinned so ink smoothing cannot round a rectangle into a blob', () => {
+    const [rect] = svgToPolylines('M0 0 H100 V40 H0 Z')
+    const pts = rect!.points
+    // Each of the three interior corners has a point within 1.5 units on both sides.
+    for (const c of [{ x: 100, y: 0 }, { x: 100, y: 40 }, { x: 0, y: 40 }]) {
+      const i = pts.findIndex((p) => p.x === c.x && p.y === c.y)
+      expect(i).toBeGreaterThan(0)
+      for (const q of [pts[i - 1]!, pts[i + 1]!]) expect(Math.hypot(q.x - c.x, q.y - c.y)).toBeLessThan(1.5)
+    }
+    // Every point still lies on the rectangle's outline.
+    for (const p of pts) expect(p.x === 0 || p.x === 100 || p.y === 0 || p.y === 40).toBe(true)
+    // A gentle curve gets no pins.
+    const [curve] = svgToPolylines('M0 0 C 0 50, 100 50, 100 0')
+    expect(curve!.points.length).toBeLessThan(60)
+  })
   it('rejects unreadable path data', () => {
     expect(() => svgToPolylines('hello world')).toThrow()
+  })
+})
+
+describe('tables and aligned text', () => {
+  it('draws a ruled table whose cells share column edges', () => {
+    const ctx = fresh()
+    const { board, res } = run(emptyBoard(), ctx, { op: 'table', id: 't', x: 100, y: 50, cols: ['', 'React', 'Vue'], rows: [['State', 'Hooks', 'Refs'], ['Routing', 'Pick one']] })
+    expect(res.kind).toBe('changes')
+    const items = Object.values(board.items)
+    const texts = items.filter((it) => it.kind === 'text')
+    const rules = items.filter((it) => it.kind === 'ink')
+    expect(texts.map((t) => t.kind === 'text' && t.source)).toEqual(['React', 'Vue', 'State', 'Hooks', 'Refs', 'Routing', 'Pick one'])
+    // One line under the header and one between each pair of columns.
+    expect(rules).toHaveLength(3)
+    const x = (src: string) => { const t = texts.find((t) => t.kind === 'text' && t.source === src)!; return t.kind === 'text' ? t.at.x : NaN }
+    expect(x('React')).toBe(x('Hooks'))
+    expect(x('Hooks')).toBe(x('Pick one'))
+    expect(x('State')).toBe(100)
+    expect(x('Vue')).toBeGreaterThan(x('React'))
+    expect(new Set(items.map((it) => it.groupId)).size).toBe(1)
+  })
+  it('right-aligns text inside its slot', () => {
+    const left = run(emptyBoard(), fresh(), { op: 'text', x: 0, y: 0, w: 300, text: '42' })
+    const right = run(emptyBoard(), fresh(), { op: 'text', x: 0, y: 0, w: 300, text: '42', align: 'right' })
+    const at = (b: Board) => { const t = Object.values(b.items)[0]!; return t.kind === 'text' ? t.at.x : NaN }
+    expect(at(left.board)).toBe(0)
+    expect(at(right.board)).toBeGreaterThan(200)
   })
 })
 

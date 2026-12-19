@@ -9,6 +9,28 @@ export type SubPath = { points: Pt[]; closed: boolean }
 
 const MAX_POINTS = 6000
 
+/**
+ * Board ink renders as a smoothed stroke, which would melt a rectangle into a lens and an
+ * L-shaped axis into a swoop. Wherever the line turns sharply, a point just before and just
+ * after the turn pins it, so straight edges stay straight and corners stay corners.
+ */
+export function pinCorners(pts: Pt[], minTurnDeg = 28, reach = 1.2): Pt[] {
+  if (pts.length < 3) return pts
+  const out: Pt[] = [pts[0]!]
+  const cos = Math.cos((minTurnDeg * Math.PI) / 180)
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1]!, b = pts[i]!, c = pts[i + 1]!
+    const l1 = Math.hypot(b.x - a.x, b.y - a.y), l2 = Math.hypot(c.x - b.x, c.y - b.y)
+    if (l1 < 0.01 || l2 < 0.01) { out.push(b); continue }
+    const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (l1 * l2)
+    if (dot >= cos) { out.push(b); continue }
+    const u = Math.min(0.5, reach / l1), v = Math.min(0.5, reach / l2)
+    out.push({ x: b.x - (b.x - a.x) * u, y: b.y - (b.y - a.y) * u }, b, { x: b.x + (c.x - b.x) * v, y: b.y + (c.y - b.y) * v })
+  }
+  out.push(pts[pts.length - 1]!)
+  return out
+}
+
 /** Throws on path data that cannot be parsed. Sub-paths with fewer than two points are dropped. */
 export function svgToPolylines(d: string, opts: { scale?: number; dx?: number; dy?: number } = {}): SubPath[] {
   const k = opts.scale ?? 1, dx = opts.dx ?? 0, dy = opts.dy ?? 0
@@ -18,7 +40,7 @@ export function svgToPolylines(d: string, opts: { scale?: number; dx?: number; d
   let start: Pt = { x: 0, y: 0 }
   const P = (x: number, y: number): Pt => ({ x: Math.round((x * k + dx) * 10) / 10, y: Math.round((y * k + dy) * 10) / 10 })
   const flush = (closed: boolean) => {
-    if (cur.length > 1) out.push({ points: closed ? [...cur, cur[0]!] : cur, closed })
+    if (cur.length > 1) out.push({ points: pinCorners(closed ? [...cur, cur[0]!] : cur), closed })
     cur = []
   }
   const add = (p: Pt) => {
