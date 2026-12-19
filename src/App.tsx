@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { previewRequest, refreshStatus } from './agent/run.ts'
-import { getCollaborator, liveAsk, setCollaborator } from './agent/live.ts'
+import { getCollaborator, tidyBoard, liveAsk, setCollaborator } from './agent/live.ts'
 import { env, fitAll, saver } from './editor/actions.ts'
 import { arrowLabelBox, arrowPoints, boundsOf } from './board/geometry.ts'
 import { onBlur, onKeyDown, onKeyUp } from './editor/keyboard.ts'
@@ -106,4 +106,4 @@ function boardLayout() {
 }
 
 // Read-only hooks for browser tests and debugging. No credentials or model output live here.
-;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, liveAsk, setCollaborator, getCollaborator, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }), layout: boardLayout }
+;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, liveAsk, setCollaborator, getCollaborator, tidyBoard, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }), layout: boardLayout }

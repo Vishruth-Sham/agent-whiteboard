@@ -22,6 +22,8 @@ const only = arg('only')?.split(','), cats = arg('cat')?.split(',')
 const record = process.argv.includes('--record')
 // --collaborator sonnet runs the cases on Sonnet instead of Codex.
 const collaborator = arg('collaborator')
+// --tidy-compare draws with the code tidy-up off, then scores and shoots the same board before and after tidying it.
+const tidyCompare = process.argv.includes('--tidy-compare')
 const cases = CASES.filter((c) => (!only || only.includes(c.id)) && (!cats || cats.includes(c.cat)))
 mkdirSync(out, { recursive: true })
 
@@ -29,8 +31,9 @@ const browser = await chromium.launch()
 const results = []
 for (const c of cases) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...(record ? { recordVideo: { dir: join(out, 'video', c.id), size: { width: 1440, height: 900 } } } : {}) })
-  await ctx.addInitScript((who) => {
+  await ctx.addInitScript(([who, noTidy]) => {
     try { localStorage.setItem('wb.liveConsent', '1') } catch { /* private mode */ }
+    if (noTidy) try { localStorage.setItem('wb.tidy', '0') } catch { /* private mode */ }
     if (who) try { localStorage.setItem('wb.collaborator', who) } catch { /* private mode */ }
     // Keep a copy of every live response stream, with arrival times.
     const real = window.fetch
@@ -55,7 +58,7 @@ for (const c of cases) {
       })()
       return new Response(x, r)
     }
-  }, collaborator ?? null)
+  }, [collaborator ?? null, tidyCompare])
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 200)))
@@ -123,6 +126,15 @@ for (const c of cases) {
   const said = await page.evaluate(() => window.__wb.getState().say)
   const run = { id: c.id, cat: c.cat, turns, layout, said, errors, wallMs: Date.now() - t0 }
   run.defects = layoutDefects(layout.filter((i) => i.by === 'agent' || true))
+  if (tidyCompare) {
+    run.rawDefects = run.defects
+    run.tidyChanges = await page.evaluate(() => window.__wb.tidyBoard())
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: join(out, `${c.id}.tidy.png`) })
+    run.layout = await page.evaluate(() => window.__wb.layout())
+    run.defects = layoutDefects(run.layout)
+    console.log(`${c.id.padEnd(18)} tidy: ${run.tidyChanges} changes, defects ${run.rawDefects.length} -> ${run.defects.length}`)
+  }
   run.expectFails = expectationFailures(c, run)
   run.skipped = turns.reduce((n, t) => n + (t.skipped ?? 0), 0)
   writeFileSync(join(out, `${c.id}.json`), JSON.stringify(run))

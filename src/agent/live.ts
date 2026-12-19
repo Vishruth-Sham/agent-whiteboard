@@ -15,6 +15,7 @@ import { translateItem, type Change, type Tx } from '../board/commands.ts'
 import { boundsOf, intersects, pad, rectDistance, simplify, toWorld, union } from '../board/geometry.ts'
 import { AGENT, newId, type Board, type Id, type Point, type Rect } from '../board/types.ts'
 import { commit, editingRect, env } from '../editor/actions.ts'
+import { tidy } from './tidy.ts'
 import { getState, notify, setState, subscribe, viewportWorld } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
 import { recentHumanEdits } from './focus.ts'
@@ -340,9 +341,34 @@ function clearTimers(): void {
   timers = []
 }
 
+/** Whether the turn's drawing is tidied in code when it ends. On unless turned off in this browser. */
+export const tidyOn = (): boolean => { try { return localStorage.getItem('wb.tidy') !== '0' } catch { return true } }
+
+/** Tidies everything the collaborator drew that the person hasn't touched (for evals: before vs after). */
+export function tidyBoard(): number {
+  const b = getState().board
+  const ids = b.order.filter((id) => b.items[id]!.createdBy === 'agent' && b.items[id]!.lastEditedBy === 'agent')
+  const changes = tidy(b, ids, env.measurer)
+  if (changes.length) commit(changes, { actorId: AGENT, label: 'Tidy' })
+  return changes.length
+}
+
+/** Straightens what the turn drew (rows, sizes, gaps, loose ends, labels on lines), as part of its one undo. */
+function tidyTurn(r: Run): void {
+  if (!tidyOn() || !r.added.length) return
+  const b = getState().board
+  // Only marks still exactly as the collaborator left them: never what the person has since touched.
+  const ids = r.added.filter((id) => b.items[id]?.lastEditedBy === 'agent')
+  const changes = tidy(b, ids, env.measurer)
+  if (!changes.length) return
+  const tx = commit(changes, { actorId: AGENT, label: `${r.label} drawing`, runId: r.runId, providerLabel: r.label })
+  if (tx) mergeUndo(r, tx)
+}
+
 function finish(r: Run, how: 'done' | 'stopped' | 'failed'): void {
   if (run !== r) return
   if (how === 'done') for (const a of r.deferred) apply(r, a, true)
+  if (how === 'done') tidyTurn(r)
   run = null
   if (getState().liveGhost) setState({ liveGhost: null })
   const s = getState()
