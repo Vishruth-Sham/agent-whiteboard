@@ -1,35 +1,22 @@
 <h1 align="center">Agent-native whiteboard</h1>
 
 <p align="center">
-  <b>Show an AI what you think. Point at the part that doesn't make sense.<br/>Get an editable explanation right there on the board.</b>
+  <b>A whiteboard with an AI collaborator standing at it.<br/>Talk or type, and it draws, writes and edits on the same board as you, live.</b>
 </p>
-
-<p align="center">
-  <img src="docs/screenshots/03-loop-followup.png" alt="A hand-drawn loop around one line of an explanation, the question 'Why these weights?' beside it, and a worked derivation placed next to it" width="920"/>
-</p>
-
-<p align="center">
-  <code>no chat panel</code> · <code>local, single user</code> · <code>custom editor</code> · <code>every answer is editable board content</code>
-</p>
-
----
-
-A text object or a sketch on the board is the question. The answer is ordinary board content that
-you can move, rewrite or contradict, and the next Ask sees what you changed. There is no sidebar,
-no transcript and no prompt box.
-
-> **Status.** The offline experience is covered by 498 unit tests and the browser specs. The live
-> collaborator runs against a real model through the Codex CLI and is measured by the
-> [evals](evals/README.md) below. [`VERIFICATION.md`](VERIFICATION.md) records what the original
-> build did and did not verify.
-
-## A collaborator at the board, not a chatbot beside it
 
 <p align="center">
   <img src="docs/showcase/demo.gif" alt="A person draws a triangle by hand and asks for its corners to be labelled; the collaborator labels them, then sketches a house and a tree beside it stroke by stroke, recolours the roof when asked, and writes a note where the person points" width="920"/>
 </p>
 
-That recording is one unedited session with the real model, sped up 1.6x. You talk or type, and it
+<p align="center">
+  <code>no chat panel</code> · <code>draws while it thinks</code> · <code>local, single user</code> · <code>everything it makes is editable</code>
+</p>
+
+---
+
+## A collaborator at the board, not a chatbot beside it
+
+The recording above is one unedited session with the real model, sped up 1.6x. You talk or type, and it
 picks up the marker:
 
 - **It draws while it thinks.** The first mark lands about 3 seconds after you stop talking, and
@@ -55,14 +42,135 @@ A chat assistant can hand you a picture or a file. It cannot stand at your white
   <img src="docs/showcase/scores.svg" alt="Eval results by kind of request" width="760"/>
 </p>
 
-25 live cases covering sketches, diagrams, tables, charts, UI screens, quick questions, follow-up
+25 live cases, 25 passing on the latest run (three of them on a rerun after a test-harness fix), covering sketches, diagrams, tables, charts, UI screens, quick questions, follow-up
 edits, hand-drawn input, pointing, handing over the marker and interrupting. Each board is checked
 three ways: did it do the right kind of thing, are there layout defects (measured on the board
 itself), and would a stronger vision model keep it. Full table in
 [`docs/showcase/eval-report.md`](docs/showcase/eval-report.md); how to run it in
 [`evals/README.md`](evals/README.md).
 
-## The interaction, in five frames
+## Quick start
+
+Requires Node 22+ and, for the live collaborator, the Codex CLI
+signed in on this machine (`codex login`, or the ChatGPT desktop app, whose bundled CLI is used
+when present). No API key is needed.
+
+```bash
+npm ci
+BOARD_PROVIDER=codex npm run dev     # bridge on 127.0.0.1:8787 + Vite on http://127.0.0.1:5173
+```
+
+Open <http://127.0.0.1:5173>. The chip at the top right reads **Live** once the collaborator is
+warm, a few seconds after start. The first time you ask, the browser confirms that board content
+will be sent to the model.
+
+| To do this | Do this |
+|---|---|
+| Ask by voice | Hold `M`, speak, release. Your words are not typed onto the board. |
+| Ask by typing | Double-click the board, type, press `⌘/Ctrl + Enter`. A line that is only an instruction is removed once it is done. |
+| "Here", "this", "that" | Select something or leave the cursor where you mean, then ask. |
+| Hand over the marker | `⌘/Ctrl + Enter` with nothing typed. It continues what you just drew. |
+| Change something it drew | Just say it: "make the roof red", "rename that to Deploy", "delete the sun". |
+| Interrupt | Start a new instruction, or press `Esc`. What is already drawn stays. |
+| Take a turn back | `⌘/Ctrl + Z` removes the whole turn. |
+
+Voice uses the browser's Web Speech API (Chrome or Safari). The browser asks for the microphone
+the first time, and Chrome sends the audio to its own speech service. A short spoken answer comes
+back as a caption and is read aloud.
+
+**No Codex login?** `npm run dev` on its own starts the built-in **Demo** provider, a deterministic
+script (not AI, and labelled as such) that plays the walkthrough further down.
+
+## How the collaborator works
+
+The model never touches pixels. It writes small drawing actions and the board carries each one out
+the moment it arrives.
+
+```
+you speak or type
+   -> the page describes the board: every object with its ID, position and text, your cursor,
+      your selection, what you changed last, where the free space is
+      (plus a picture of the board when there is handwriting to read)
+   -> POST /api/live on the loopback bridge
+   -> one long-lived `codex app-server` process, one conversation per board, tools off
+   -> the model streams JSON Lines, one action per line
+   -> the bridge checks each line and forwards it at once, and forwards the stroke that is
+      still being written several times a second
+   -> the page turns each action into ordinary board objects behind the collaborator's cursor
+```
+
+The actions it can write (`shared/live.ts`):
+
+| Action | What it does |
+|---|---|
+| `frame` | Starts a new picture: the board finds free space of that size, and later coordinates are relative to it. |
+| `svg` | A marker stroke as SVG path data. Curves come out smooth, straight segments stay straight with sharp corners. This is how it sketches. |
+| `box`, `text`, `arrow` | A rectangle or ellipse with centred text, free text or maths, an arrow that attaches to objects and follows them. |
+| `table` | A ruled table whose column widths fit the text. |
+| `plot` | Axes and the curve of a function such as `sin(x)/x`, evaluated by a small safe parser (never `eval`). |
+| `path` | A stroke through listed points. |
+| `edit`, `move`, `style`, `delete` | Changes to things already on the board, by ID or by the name it gave them earlier. |
+| `say` | A short spoken reply instead of writing. |
+
+A bad line is skipped, never the whole turn. Arrows wait until both ends exist. Text written
+straight onto the board is nudged off anything it would cover. Each turn is one undo step.
+
+Typical cost of a turn, as measured by the evals: about 19,000 input tokens (mostly the Codex
+harness, largely cached) and 30 to 1,200 output tokens, at roughly 50 tokens a second. The first
+mark lands about 3 seconds after the ask (median 3.1 s); a whole turn takes 2 to 25 seconds
+depending on how much there is to draw.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BOARD_PROVIDER` | `fixture` | `codex` for the live collaborator. `fixture` is the Demo. `claude` is the classic one-answer Ask through the Claude Agent SDK (below). |
+| `BOARD_LIVE` | on for Codex | `0` turns the live collaborator off and restores one-answer-at-a-time Ask. `1` with the Demo provider streams a scripted drawing. |
+| `BOARD_LIVE_MODEL` | `gpt-6.2-sol` | Model for live turns, independent of your Codex config. Time to first token on a warm session: `gpt-6-luna` about 1.0 s, `gpt-6.2-sol` about 1.4 s, `gpt-6.3-astra` about 2.4 s. Sol draws clearly better than Luna. |
+| `BOARD_LIVE_EFFORT` | `low` | Reasoning effort for live turns. |
+| `CODEX_BIN` | ChatGPT app's CLI, else `codex` | Which Codex CLI to run. |
+| `BOARD_PORT` | `8787` | Loopback port for the bridge. |
+| `BOARD_DEV` | `1` under `npm run dev` | Developer panel traces. |
+
+The session runs in an empty temporary directory with a read-only sandbox and approvals off, and
+the bridge refuses anything Codex asks of it. The only effect a turn can have is its validated
+actions on the board.
+
+## Evals
+
+```bash
+node evals/run.mjs --out evals/results/today     # 25 live cases, about 8 minutes
+node evals/judge.mjs evals/results/today         # vision judge
+node evals/report.mjs evals/results/today        # report.md, gallery.png, scores.svg
+node evals/demo.mjs                              # re-records the GIF at the top
+```
+
+They run the real app with the real model, so the dev server must be up with
+`BOARD_PROVIDER=codex`. What each layer checks, and how to read the results, is in
+[`evals/README.md`](evals/README.md).
+
+## Board commands in plain words
+
+Type or say a short instruction and Ask, and the board does it at once without calling the model:
+"clear the screen", "start a new note called Physics 101", "rename this board to Week 3",
+"undo that", "zoom to fit". The command line itself never stays on the board. Clearing is one ⌘Z
+away; a new board keeps the previous one as a recovery copy. Anything longer or not matching a
+command goes to the model as usual (`src/editor/commands.ts`).
+
+## Developer panel
+
+Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the
+model is doing and every error: the question sent, the model's thinking (reasoning summaries, when
+the model emits them), its raw answer, any tool use, token counts, server errors with the
+provider's own message, and browser errors. `npm run dev` turns the server side on (`BOARD_DEV=1`);
+set `BOARD_DEV=0` to turn it off. Without it the panel shows browser errors only. The stream is
+served on the loopback bridge at `/api/dev/events` and is never enabled in `preview`.
+
+## Classic Ask: one answer at a time
+
+Before the live collaborator, the board answered each Ask with a single validated proposal placed
+beside what you asked about. That mode is still here. It is what the Demo provider and
+`BOARD_PROVIDER=claude` use, and what Codex uses with `BOARD_LIVE=0`.
+
+### The interaction, in five frames
 
 These are real screenshots from the automated walkthrough, using the built-in **Demo** provider
 (a deterministic script, not AI, and labelled as such everywhere it writes).
@@ -82,7 +190,7 @@ aligned columns with the same inputs and one changed assumption.
 One undo removes exactly one contribution. Redo restores it without another model call. Reload and
 it is all still there.
 
-## What the model sees
+### What the model sees in classic Ask
 
 On Ask, the app sends the focused region twice over: as **structured objects** (exact text, IDs,
 bindings, who wrote what) and as a **rendered image** (so a loop, an arrow or a question mark keeps
@@ -95,7 +203,7 @@ isn't yours.
 
 **Document menu → Preview what is sent** shows the exact payload before anything leaves.
 
-## It leaves your work alone
+### It leaves your work alone
 
 | Dense board | Failure |
 |---|---|
@@ -112,16 +220,12 @@ Also in the box:
   ellipses, bound arrows, grouping, duplicate, marquee, resize, infinite pan and zoom.
 - **Local first.** Autosave to IndexedDB, JSON export/import validated before it touches your board.
 
-## Quick start
-
-Requires Node 22+.
+### Try the Demo walkthrough
 
 ```bash
 npm ci
-npm run dev        # bridge on 127.0.0.1:8787 + Vite on http://127.0.0.1:5173
+npm run dev
 ```
-
-Open <http://127.0.0.1:5173> and try the Demo walkthrough:
 
 1. Double-click the canvas, type `Why do we need separate Q and V in attention?`, press **Ctrl/⌘ + Enter**.
 2. Press **P**, draw a loop around `Softmax gives weights [0.75, 0.25].`, press **V**, double-click
@@ -133,96 +237,40 @@ Open <http://127.0.0.1:5173> and try the Demo walkthrough:
 
 Anything else you ask the Demo provider gets a single note saying the example needs a live model.
 
-## Using a live model
-
-The running whiteboard has its own inference adapter: a loopback Node bridge that calls the
-**Claude Agent SDK for TypeScript** (`@anthropic-ai/claude-agent-sdk` 0.3.348) with one fresh,
-short-lived query per Ask. Set these in the **server** environment (a `.env` file is not loaded
-automatically; see `.env.example`):
+### Classic Ask with a live model
 
 ```bash
 npm run probe:live                                       # opt-in check first; calls the provider, may cost money
-BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev
+BOARD_PROVIDER=claude ANTHROPIC_API_KEY=... npm run dev  # Claude Agent SDK, one short-lived query per Ask
+BOARD_PROVIDER=codex BOARD_LIVE=0 npm run dev            # `codex exec` per Ask, with the CLI's own login
 ```
+
+Set these in the **server** environment (a `.env` file is not loaded automatically; see
+`.env.example`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BOARD_PROVIDER` | `fixture` | `fixture` (Demo), `claude` (live) or `codex` (live, headless Codex CLI). |
-| `BOARD_MODEL` | SDK default | Optional model override. |
+| `BOARD_MODEL` | provider default | Model for classic Ask. For Codex the default comes from the top of `~/.codex/config.toml`. |
+| `BOARD_REASONING_EFFORT` | `medium` | Reasoning effort for classic Ask with Codex. |
 | `BOARD_TIMEOUT_MS` | `75000` | End-to-end budget per Ask. |
-| `BOARD_PORT` | `8787` | Loopback port for the bridge. |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | – | Provider credentials. `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` are also recognised. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | – | Credentials for `claude`. `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` are also recognised. |
 | `BOARD_ALLOW_CLI_LOGIN` | unset | Set to `1` only if you deliberately want the bridge to use this machine's Claude Code login. It is never assumed. |
 
 With `BOARD_PROVIDER=claude` and no credentials, the status chip reads **Unavailable** and Ask says
 so. A live failure never falls back to a Demo answer.
 
-### Board commands in plain words
+In classic Ask the model can place its answer itself, edit what is already there, and draw:
 
-Type or say a short instruction and Ask, and the board does it at once without calling the model:
-"clear the screen", "start a new note called Physics 101", "rename this board to Week 3",
-"undo that", "zoom to fit". The command line itself never stays on the board. Clearing is one ⌘Z
-away; a new board keeps the previous one as a recovery copy. Anything longer or not matching a
-command goes to the model as usual (`src/editor/commands.ts`).
-
-### Spatial awareness and editing
-
-The image sent to the model carries a faint labelled world-coordinate grid and a small ID tag on
-every object, and the request lists the visible area and the empty rectangles in it. The model may
-choose where its answer goes (`at`); the board keeps that spot if nothing would overlap, otherwise
-it moves the answer to the nearest free place. Follow-ups can change what is already there with
-`edits` (delete, update text, move) and rewire the remaining objects, so "remove the residual
-connections" edits the diagram in place instead of drawing a second one. The last few questions
-and answers on the board are sent as conversation context, and a typed follow-up includes the
-previous answer while it is on screen. One ⌘Z undoes a whole answer, edits included.
-
-### Freeform drawing
-
-Answers are not limited to boxes and arrows. The model can return a `drawing`: paths (straight or
-smooth curves, open or closed, filled), rectangles, ellipses, arrows, free text and maths, and
-`plot` shapes that draw axes and the curve of a function such as `sin(x)/x` (evaluated by a small
-safe parser in `shared/mathexpr.ts`, never `eval`). A `local` drawing is laid out on its own canvas
-and placed in free space as one group; a `world` drawing uses board coordinates so it can circle,
-underline or point at things already on the board. The prompt tells the model to pick the form that
-fits the question and to keep flowcharts for actual pipelines.
-
-### Ink drawing programs
-
-For pictures with many parts, curves or repetition (a bicycle, a neuron, a tree), the model can
-answer with a short JavaScript `program` in the drawing language of
-[Ink](https://github.com/Vishruth-Sham/Ink) (installed as the `ink-board` dependency). The server
-runs it in Ink's QuickJS sandbox on a throwaway in-memory Ink board (1.2 s, 32 MB, no DOM, Node,
-network or timers), flattens the marks into an ordinary local drawing with colours snapped to the
-board palette, and sends only that drawing to the browser. If the program fails, the model gets the
-error and one retry. Errors and the program text show in the developer panel.
-
-### Developer panel
-
-Press **`** (backtick) or the small `</>` button at bottom left to open a side panel with what the
-model is doing and every error: the question sent, the model's thinking (reasoning summaries, when
-the model emits them), its raw answer, any tool use, token counts, server errors with the
-provider's own message, and browser errors. `npm run dev` turns the server side on (`BOARD_DEV=1`);
-set `BOARD_DEV=0` to turn it off. Without it the panel shows browser errors only. The stream is
-served on the loopback bridge at `/api/dev/events` and is never enabled in `preview`.
-
-### Speak to ask
-
-Hold **M** on the board, speak, and release to ask. The words are written on the board under the
-pointer and asked exactly as if typed and sent with ⌘/Ctrl Enter. Escape while holding cancels.
-It uses the browser's Web Speech API (Chrome or Safari; the browser asks for microphone access the
-first time, and Chrome sends the audio to its speech service).
-
-### Codex (headless)
-
-`BOARD_PROVIDER=codex npm run dev` sends each Ask to `codex exec` (`server/providers/codexExec.ts`)
-using the Codex CLI's own login (`codex login`, or `OPENAI_API_KEY`). Each run is ephemeral, in an
-empty temp directory, with a read-only sandbox, user config and rules ignored, and the reply
-constrained by `--output-schema`. The Codex CLI cannot be started with zero tools, so its shell
-exists but is sandboxed read-only in that empty directory. The model comes from the top of
-`~/.codex/config.toml` (override with `BOARD_MODEL`); reasoning effort is `medium` unless
-`BOARD_REASONING_EFFORT` says otherwise. The CLI
-bundled with the ChatGPT desktop app is preferred when installed, since it can reach newer models;
-set `CODEX_BIN` to use another.
+- **Placement and edits.** The image sent to the model carries a faint labelled world-coordinate grid and a small ID tag on every object, and the request lists the visible area and the empty rectangles in it. The model may choose where its answer goes (`at`); the board keeps that spot if nothing would overlap, otherwise it moves the answer to the nearest free place. Follow-ups can change what is already there with `edits` (delete, update text, move) and rewire the remaining objects, so "remove the residual connections" edits the diagram in place instead of drawing a second one. The last few questions and answers on the board are sent as conversation context, and a typed follow-up includes the previous answer while it is on screen. One ⌘Z undoes a whole answer, edits included. ### Freeform drawing Answers are not limited to boxes and arrows. The model can return a `drawing`: paths (straight or smooth curves, open or closed, filled), rectangles, ellipses, arrows, free text and maths, and `plot` shapes that draw axes and the curve of a function such as `sin(x)/x` (evaluated by a small safe parser in `shared/mathexpr.ts`, never `eval`). A `local` drawing is laid out on its own canvas and placed in free space as one group; a `world` drawing uses board coordinates so it can circle, underline or point at things already on the board. The prompt tells the model to pick the form that fits the question and to keep flowcharts for actual pipelines. ### Ink drawing programs For pictures with many parts, curves or repetition (a bicycle, a neuron, a tree), the model can answer with a short JavaScript `program` in the drawing language of [Ink](https://github.com/Vishruth-Sham/Ink) (installed as the `ink-board` dependency). The server runs it in Ink's QuickJS sandbox on a throwaway in-memory Ink board (1.2 s, 32 MB, no DOM, Node, network or timers), flattens the marks into an ordinary local drawing with colours snapped to the board palette, and sends only that drawing to the browser. If the program fails, the model gets the error and one retry. Errors and the program text show in the developer panel.
+- **Freeform drawing.** Answers can be a `drawing` of paths, shapes, arrows, text, maths and
+  function plots, laid out on its own canvas or in board coordinates so it can circle or underline
+  what is there.
+- **Ink programs.** For pictures with many parts the model can answer with a short JavaScript
+  program in the drawing language of [Ink](https://github.com/Vishruth-Sham/Ink) (the `ink-board`
+  dependency). The server runs it in Ink's QuickJS sandbox (1.2 s, 32 MB, no DOM, Node, network or
+  timers) and sends only the flattened drawing to the browser.
+- **Codex per Ask.** Each run is ephemeral, in an empty temp directory, with a read-only sandbox,
+  user config and rules ignored, and the reply constrained by `--output-schema`.
 
 **How the adapter is locked down** (`server/providers/claudeAgent.ts`): built-in tools disabled, no
 settings sources, MCP servers, plugins, hooks, skills or sub-agents, an empty temporary working and
@@ -231,61 +279,27 @@ most. The SDK's init metadata is inspected on every call and the request fails c
 other than the internal structured-output tool is present. The only effect a model response can
 have is the insertion of validated board objects.
 
-### Live collaborator
-
-With `BOARD_PROVIDER=codex` the board's AI works like a second person at the board instead of a
-question box. Say something (hold M) or type it and press ⌘/Ctrl Enter, and it starts drawing
-within two to three seconds: its cursor moves, strokes grow on screen while the model is still
-writing them, text wipes in. Nothing waits for the end of the answer.
-
-![A stroke in progress](docs/screenshots/live-stroke-in-progress.png)
-
-- **It draws, not just boxes.** Besides boxes, text, arrows and plots it has a marker: `svg`
-  strokes with curves, so "draw a cat next to a tree", "sketch a neuron and label the parts" or
-  "circle the hidden layer in red" come out as sketches.
-- **It edits in place.** "Make the sun orange", "rename that", "move it down" change the existing
-  marks. It remembers the names of what it drew, and the conversation, across turns.
-- **Talk over it.** A new instruction takes over from the one in progress; what was drawn stays.
-  Escape stops it. One ⌘Z removes a whole turn.
-- **Speech stays speech.** Hold-M words go straight to the collaborator, with the pointer position
-  as "here", and are not typed onto the board. A short spoken reply ("No, 91 is 7 × 13.") shows as
-  a caption and is read aloud. A typed instruction that is only a command is removed once done.
-- **Pass the marker.** ⌘/Ctrl Enter with nothing typed means "your turn": it looks at what you
-  just drew or selected and continues.
-
-How it works: the bridge keeps one `codex app-server` process open with one conversation per
-board (`server/live.ts`), so there is no process start-up per ask and the model streams tokens.
-Its reply is JSON Lines, one drawing operation per line (`shared/live.ts`); `POST /api/live`
-validates and forwards each line the moment it completes, plus the unfinished stroke a few times
-a second. The page applies each operation as it arrives (`src/agent/live.ts`,
-`src/agent/liveOps.ts`). A bad line is skipped, never the whole turn. The board image is sent only
-when there is handwriting to read, because it is the slow part.
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `BOARD_LIVE` | on for Codex | `0` turns the live collaborator off and restores one-answer-at-a-time Ask. `1` with the Demo provider streams a scripted drawing. |
-| `BOARD_LIVE_MODEL` | `gpt-6.2-sol` | Model for live turns, independent of the Codex config. Time to first token on a warm session: `gpt-6-luna` about 1.0 s, `gpt-6.2-sol` about 1.4 s, `gpt-6.3-astra` about 2.4 s. Sol draws clearly better than Luna. |
-| `BOARD_LIVE_EFFORT` | `low` | Reasoning effort for live turns. |
-
 ## Privacy and data flow
 
 ```
 canvas input -> document commands -> versioned board -> IndexedDB (this browser only)
                                          |
-              Ask (explicit only) -> focus + crop -> POST /api/ask (loopback) -> provider
+         you ask (explicit only) -> board description (+ image) -> loopback bridge -> provider
                                          |
-                    validated proposal -> measure + place -> one undoable transaction
+                       validated actions -> measured and placed -> one undoable turn
 ```
 
-- Nothing is sent until you press Ask. No background calls, no analytics.
-- An Ask sends only the focused region (text, outlines, one or two PNG crops) and your optional
-  starting-point note. In Demo mode it never leaves the machine. The first Live Ask in a browser
-  asks for confirmation.
-- The bridge binds to `127.0.0.1`, checks `Host` and `Origin`, accepts JSON only, caps payloads at
-  7 MiB and runs one request at a time. Don't expose it publicly: it is an unauthenticated proxy to
-  your provider credentials.
-- Credentials live only in the server process environment. Logs record timings, sizes and status
-  codes, never content.
+- Nothing is sent until you ask. No background calls, no analytics.
+- A live turn sends what you said, the objects in and around your view (ID, kind, position, text,
+  up to 140 of them), your cursor and selection, and a picture of the visible board only when it
+  contains freehand ink. Classic Ask sends only the focused region. In Demo mode nothing leaves
+  the machine. The first live ask in a browser asks for confirmation.
+- With Codex, requests go out through the Codex CLI under your own login. With `claude`, through
+  the Claude Agent SDK with the credentials in the server environment.
+- The bridge binds to `127.0.0.1`, checks `Host` and `Origin`, accepts JSON only and caps
+  payloads. Don't expose it publicly: it is an unauthenticated proxy to your model access.
+- Logs record timings, sizes and status codes, never content. The developer panel shows content,
+  on this machine only, and only under `npm run dev`.
 
 Boards live in this browser's IndexedDB (database `agent-whiteboard`). Back up with **Document menu
 → Export JSON**. An import replaces the board only after it validates, and the replaced board is
@@ -298,10 +312,11 @@ kept as a recovery copy. If the same board is open in two tabs, the stale tab re
 | `npm run dev` | Bridge and Vite dev server together; `/api` is proxied same-origin. |
 | `npm run build` / `npm run preview` | Production bundle, then one loopback origin serving `dist/` and `/api` on `:8787`. |
 | `npm run typecheck` / `npm run lint` | Strict `tsc`, ESLint. |
-| `npm test` | Vitest unit suite. No network. |
+| `npm test` | Vitest unit suite (498 tests). No network. |
 | `npm run test:e2e` | Playwright acceptance suite against a production build with the Demo provider. |
+| `node evals/run.mjs` | Live evals against the running app. **Calls the model.** |
 | `npm run probe:crop` | Crop-fidelity experiment; regenerates `tests/fixtures/probe/*.png`. |
-| `npm run probe:live` | **Opt-in, may incur cost.** Paired-image grounding, text-only, cancellation, malformed output. |
+| `npm run probe:live` | **Opt-in, may incur cost.** Classic Ask checks: paired-image grounding, text-only, cancellation, malformed output. |
 
 Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromium`, or set
 `PW_CHROMIUM_PATH` to an existing binary).
@@ -312,6 +327,8 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
 |---|---|
 | Select / Draw / Text / Rectangle / Ellipse / Arrow | `V` `P` `T` `R` `O` `A` |
 | Ask · Stop | `Ctrl/⌘ + Enter` · `Esc` |
+| Speak to ask | hold `M`, release to send, `Esc` while holding to cancel |
+| Developer panel | `` ` `` |
 | Pan | hold `Space` and drag, middle-drag, or scroll |
 | Zoom · Fit all · Fit selection | `Ctrl/⌘ + wheel`, `+` / `−` · `Shift+1` · `Shift+2` |
 | Undo · Redo | `Ctrl/⌘ + Z` · `Ctrl/⌘ + Shift + Z` |
@@ -322,17 +339,21 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
 
 | Path | Owns |
 |---|---|
-| `shared/contracts.ts` | Request, proposal, status and error schemas; limits; `checkProposal`. Used by both sides. |
+| `shared/live.ts`, `shared/svgPoints.ts` | Live action schema, the streaming line parser, SVG path data to ink. Used by both sides. |
+| `server/live.ts` | The persistent Codex session, the collaborator's instructions, one conversation per board. |
+| `src/agent/live.ts`, `src/agent/liveOps.ts` | Describing the board for a turn; applying each action as it arrives. |
+| `shared/contracts.ts` | Classic Ask request, proposal, status and error schemas; limits. |
 | `src/board/` | Document schema, pure commands, history, geometry and hit tests. No DOM. |
-| `src/editor/` | Store, the single dispatcher, pointer state machine, keyboard. |
+| `src/editor/` | Store, the single dispatcher, pointer state machine, keyboard, voice, plain-words commands. |
 | `src/render/` | SVG marks, text/math HTML, measurement, the model-crop renderer. |
 | `src/agent/` | Focus resolution, request builder, layout and placement, run lifecycle. |
 | `src/storage/` | IndexedDB, coalesced saves, conflict detection. |
-| `src/ui/` | Canvas, floating controls, dialogs. |
-| `server/` | Loopback bridge, versioned prompt, Demo and Claude Agent SDK providers. |
+| `src/ui/` | Canvas, floating controls, dialogs, developer panel. |
+| `server/` | Loopback bridge, prompts, and the Demo, Claude Agent SDK and Codex providers. |
+| `evals/` | Live eval cases, checks, vision judge, report and demo recorder. |
 | `tests/` | Unit tests, Playwright specs, probe fixtures. |
 
-## Where it departs from the brief's defaults
+## Where classic Ask departs from the brief's defaults
 
 - **"Recent" comes from item stamps**, not a separate edit list, so it survives reload and can't
   mistake undo or redo for a new question.
@@ -343,4 +364,4 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
   Demo walkthrough this happens often, so answers sit beside their target without a drawn line.
 
 More: the build brief is [`docs/BRIEF.md`](docs/BRIEF.md), milestone status is in
-[`PROGRESS.md`](PROGRESS.md), and known limitations are listed in [`VERIFICATION.md`](VERIFICATION.md).
+[`PROGRESS.md`](PROGRESS.md), and [`VERIFICATION.md`](VERIFICATION.md) records what the original build verified, before the live collaborator existed.
