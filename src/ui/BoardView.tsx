@@ -298,16 +298,15 @@ export function BoardView() {
     ghost = arrowSvg(a as never, arrowPoints(a as never, board, env.measurer))
   }
   if (liveGhost) for (const line of liveGhost.lines) if (line.length) ghost += `<path d="${inkPath(line)}" fill="none" stroke="${ink(liveGhost.ink)}" stroke-width="${liveGhost.width}" stroke-linecap="round" stroke-linejoin="round"/>`
-  const grid = 24 * cam.zoom
   const cursor = space ? 'grab' : tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair'
   return (
     <div
       ref={ref}
-      className={`board${grid >= 10 ? ' grid' : ''}${running ? ' running' : ''}`}
+      className={`board${running ? ' running' : ''}`}
       tabIndex={0}
       role="application"
       aria-label="Whiteboard canvas. Double-click or press T to type, P to draw."
-      style={{ cursor, backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${cam.pan.x}px ${cam.pan.y}px` }}
+      style={{ cursor }}
     >
       <div className="world" style={{ transform: `translate(${cam.pan.x}px,${cam.pan.y}px) scale(${cam.zoom})` }}>
         <svg className="vectors" width="1" height="1">
