@@ -5,18 +5,18 @@
 </p>
 
 <p align="center">
-  <img src="docs/showcase/demo.gif" alt="A person draws a triangle by hand and asks for its corners to be labelled; the collaborator labels them, then sketches a house and a tree beside it stroke by stroke, recolours the roof when asked, and writes a note where the person points" width="920"/>
+  <img src="docs/showcase/demo.gif" alt="On the dark board, a person draws a triangle by hand and asks for its corners to be labelled; the collaborator labels them, sketches a house and a tree beside it stroke by stroke, recolours the roof and adds a sun when asked, lays out a tea-making flowchart where the person points, and writes a note" width="920"/>
 </p>
 
 <p align="center">
-  <code>no chat panel</code> · <code>draws while it thinks</code> · <code>local, single user</code> · <code>everything it makes is editable</code>
+  <code>no chat panel</code> · <code>draws while it thinks</code> · <code>Codex or Sonnet</code> · <code>hand-drawn</code> · <code>everything it makes is editable</code>
 </p>
 
 ---
 
 ## A collaborator at the board, not a chatbot beside it
 
-The recording above is one unedited session with the real model, sped up 1.6x. You talk or type, and it
+The recording above is one unedited session with Sonnet, sped up 1.6x. You talk or type, and it
 picks up the marker:
 
 - **It draws while it thinks.** The first mark lands about 3 seconds after you stop talking, and
@@ -27,10 +27,37 @@ picks up the marker:
 - **"Here" means here.** Point with the cursor and say "write it right here".
 - **You can talk over it.** A new instruction stops the stroke in progress and takes over.
   `Esc` stops it. One `⌘Z` takes back a whole turn.
+- **It lays out diagrams properly.** For a flowchart, tree or state machine it lists the nodes and
+  edges and [dagre](https://github.com/dagrejs/dagre) places them, drawn box by box. When its turn
+  ends, a tidy pass straightens what it drew: rows line up, near-even gaps get even, loose arrow
+  ends attach, labels move off lines. That is part of the same undo.
+- **The view follows it.** When it draws off screen, the view glides there, unless you moved the
+  view yourself during the turn.
+- **Two models, one switch.** Pick **Codex** or **Sonnet** next to Ask. Settings › Models sets a
+  main and a backup: if the main one fails or hits its usage limit before drawing, the backup takes
+  the same turn, and the status names whichever one is actually drawing.
 - **Everything it makes is yours.** Strokes, boxes, text and tables are ordinary board objects you
   can move, restyle or erase. They are not an image.
 
 A chat assistant can hand you a picture or a file. It cannot stand at your whiteboard.
+
+### A board that looks drawn
+
+- **Dark by default**, with no dot grid. The document menu switches to the light board; colours are
+  chosen once and mapped for each theme, and the images sent to the model stay light.
+- **Hand-drawn lines.** Shapes, arrows and straight strokes are drawn with
+  [roughjs](https://roughjs.com/), each with a wobble seeded from its id so it never shimmers while
+  redrawn. Board text is in Excalifont, Excalidraw's handwriting font. The menu has *Clean lines*
+  if you prefer crisp shapes.
+- **A marker pen.** Your strokes get pressure-like width from
+  [perfect-freehand](https://github.com/steveruizok/perfect-freehand), while you draw too.
+- **A shape pen (`S`).** Draw a rough box, circle, diamond, line or arrow and it snaps to a clean
+  one, with an arrow attached to whatever its ends touch. It uses a port of Excalidraw's shape
+  recognizer.
+- **Excalidraw's palette** (Open Color): strong inks with soft fills on the light board, bright
+  inks with deep fills on the dark one.
+
+Everything borrowed here is MIT or OFL licensed.
 
 <p align="center">
   <img src="docs/showcase/gallery.png" alt="Nine boards drawn by the collaborator: a house with a garden, analytics screens, a checkout flow, the solar system, a comparison table, a bar chart, a landing page wireframe, a smiley drawn inside the person's own circle, and a bicycle" width="920"/>
@@ -51,9 +78,9 @@ itself), and would a stronger vision model keep it. Full table in
 
 ## Quick start
 
-Requires Node 22+ and, for the live collaborator, the Codex CLI
-signed in on this machine (`codex login`, or the ChatGPT desktop app, whose bundled CLI is used
-when present). No API key is needed.
+Requires Node 22+ and, for the live collaborator, either the Codex CLI signed in on this machine
+(`codex login`, or the ChatGPT desktop app, whose bundled CLI is used when present) or the Claude
+Code CLI signed in (`claude`, then `/login`) for Sonnet. No API key is needed for either.
 
 ```bash
 npm ci
@@ -61,7 +88,7 @@ BOARD_PROVIDER=codex npm run dev     # bridge on 127.0.0.1:8787 + Vite on http:/
 ```
 
 Open <http://127.0.0.1:5173>. The chip at the top right reads **Live** once the collaborator is
-warm, a few seconds after start. The first time you ask, the browser confirms that board content
+warm, a few seconds after start. The picker beside it chooses Codex or Sonnet. The first time you ask, the browser confirms that board content
 will be sent to the model.
 
 | To do this | Do this |
@@ -76,7 +103,8 @@ will be sent to the model.
 
 Voice uses the browser's Web Speech API (Chrome or Safari). The browser asks for the microphone
 the first time, and Chrome sends the audio to its own speech service. A short spoken answer comes
-back as a caption and is read aloud.
+back as a caption and is read aloud in one fixed voice: an American English female voice by
+default (Samantha on macOS), changeable under Settings › Models › Voice.
 
 **No Codex login?** `npm run dev` on its own starts the built-in **Demo** provider, a deterministic
 script (not AI, and labelled as such) that plays the walkthrough further down.
@@ -92,7 +120,8 @@ you speak or type
       your selection, what you changed last, where the free space is
       (plus a picture of the board when there is handwriting to read)
    -> POST /api/live on the loopback bridge
-   -> one long-lived `codex app-server` process, one conversation per board, tools off
+   -> one long-lived `codex app-server` process (or a Claude Agent SDK session for Sonnet),
+      one conversation per board, tools off
    -> the model streams JSON Lines, one action per line
    -> the bridge checks each line and forwards it at once, and forwards the stroke that is
       still being written several times a second
@@ -105,15 +134,18 @@ The actions it can write (`shared/live.ts`):
 |---|---|
 | `frame` | Starts a new picture: the board finds free space of that size, and later coordinates are relative to it. |
 | `svg` | A marker stroke as SVG path data. Curves come out smooth, straight segments stay straight with sharp corners. This is how it sketches. |
-| `box`, `text`, `arrow` | A rectangle or ellipse with centred text, free text or maths, an arrow that attaches to objects and follows them. |
+| `box`, `text`, `arrow` | A rectangle or ellipse with centred text, free text or maths, an arrow that attaches to objects and follows them (with optional bend points). |
+| `graph` | Nodes and edges for a flowchart, tree or state machine. The board lays them out with dagre and draws them box by box. |
 | `table` | A ruled table whose column widths fit the text. |
 | `plot` | Axes and the curve of a function such as `sin(x)/x`, evaluated by a small safe parser (never `eval`). |
 | `path` | A stroke through listed points. |
 | `edit`, `move`, `style`, `delete` | Changes to things already on the board, by ID or by the name it gave them earlier. |
+| `look` | Brings a region into view. |
 | `say` | A short spoken reply instead of writing. |
 
 A bad line is skipped, never the whole turn. Arrows wait until both ends exist. Text written
-straight onto the board is nudged off anything it would cover. Each turn is one undo step.
+straight onto the board is nudged off anything it would cover. When the turn ends, a deterministic
+tidy pass straightens its marks (`src/agent/tidy.ts`). Each turn is one undo step.
 
 Typical cost of a turn, as measured by the evals: about 19,000 input tokens (mostly the Codex
 harness, largely cached) and 30 to 1,200 output tokens, at roughly 50 tokens a second. The first
@@ -122,7 +154,7 @@ depending on how much there is to draw.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BOARD_PROVIDER` | `fixture` | `codex` for the live collaborator. `fixture` is the Demo. `claude` is the classic one-answer Ask through the Claude Agent SDK (below). |
+| `BOARD_PROVIDER` | `fixture` | `codex` for the live collaborator (Codex and Sonnet). `fixture` is the Demo. `claude` is the classic one-answer Ask through the Claude Agent SDK (below). |
 | `BOARD_LIVE` | on for Codex | `0` turns the live collaborator off and restores one-answer-at-a-time Ask. `1` with the Demo provider streams a scripted drawing. |
 | `BOARD_LIVE_MODEL` | `gpt-6.2-sol` | Model for live turns, independent of your Codex config. Time to first token on a warm session: `gpt-6-luna` about 1.0 s, `gpt-6.2-sol` about 1.4 s, `gpt-6.3-astra` about 2.4 s. Sol draws clearly better than Luna. |
 | `BOARD_LIVE_EFFORT` | `low` | Reasoning effort for live turns. |
@@ -142,7 +174,7 @@ actions on the board.
 node evals/run.mjs --out evals/results/today     # 25 live cases, about 8 minutes
 node evals/judge.mjs evals/results/today         # vision judge
 node evals/report.mjs evals/results/today        # report.md, gallery.png, scores.svg
-node evals/demo.mjs                              # re-records the GIF at the top
+node evals/demo.mjs --collaborator sonnet --diagram   # re-records the GIF at the top
 ```
 
 They run the real app with the real model, so the dev server must be up with
@@ -220,15 +252,6 @@ Also in the box:
   you · Text unchanged.* Stamps survive moving, rewriting, duplicating, undo, reload and export.
 - **A real editor.** Freehand ink, text with `**bold**`, `` `code` `` and `$TeX$`, rectangles,
   ellipses, bound arrows, grouping, duplicate, marquee, resize, infinite pan and zoom.
-- **Hand-drawn by default.** Shapes and arrows are drawn with [roughjs](https://roughjs.com/), each
-  with a wobble seeded from its id so it never shimmers while redrawn, and your pen becomes a marker
-  stroke through [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The menu has
-  *Clean lines* to switch back. The shape pen (`S`) snaps a rough box, circle, diamond, line or
-  arrow to a clean one, with arrows attached to what they touch; it uses a port of Excalidraw's
-  shape recognizer (MIT).
-- **Laid-out diagrams.** For flowcharts, trees and state machines the collaborator sends a `graph`
-  of nodes and edges and [dagre](https://github.com/dagrejs/dagre) lays it out, drawn box by box.
-  The view glides to follow what it draws when that is off screen, unless you moved it yourself.
 - **Local first.** Autosave to IndexedDB, JSON export/import validated before it touches your board.
 
 ### Try the Demo walkthrough
@@ -305,7 +328,8 @@ canvas input -> document commands -> versioned board -> IndexedDB (this browser 
   up to 140 of them), your cursor and selection, and a picture of the visible board only when it
   contains freehand ink. Classic Ask sends only the focused region. In Demo mode nothing leaves
   the machine. The first live ask in a browser asks for confirmation.
-- With Codex, requests go out through the Codex CLI under your own login. With `claude`, through
+- With Codex, requests go out through the Codex CLI under your own login, and with Sonnet through
+  the Claude Agent SDK under your `claude` CLI login. With classic `claude`, through
   the Claude Agent SDK with the credentials in the server environment.
 - The bridge binds to `127.0.0.1`, checks `Host` and `Origin`, accepts JSON only and caps
   payloads. Don't expose it publicly: it is an unauthenticated proxy to your model access.
@@ -323,7 +347,7 @@ kept as a recovery copy. If the same board is open in two tabs, the stale tab re
 | `npm run dev` | Bridge and Vite dev server together; `/api` is proxied same-origin. |
 | `npm run build` / `npm run preview` | Production bundle, then one loopback origin serving `dist/` and `/api` on `:8787`. |
 | `npm run typecheck` / `npm run lint` | Strict `tsc`, ESLint. |
-| `npm test` | Vitest unit suite (498 tests). No network. |
+| `npm test` | Vitest unit suite (534 tests). No network. |
 | `npm run test:e2e` | Playwright acceptance suite against a production build with the Demo provider. |
 | `node evals/run.mjs` | Live evals against the running app. **Calls the model.** |
 | `npm run probe:crop` | Crop-fidelity experiment; regenerates `tests/fixtures/probe/*.png`. |
@@ -336,7 +360,7 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
 
 | Action | Keys |
 |---|---|
-| Select / Draw / Text / Rectangle / Ellipse / Arrow | `V` `P` `T` `R` `O` `A` |
+| Select / Draw / Shape pen / Text / Rectangle / Ellipse / Arrow | `V` `P` `S` `T` `R` `O` `A` |
 | Ask · Stop | `Ctrl/⌘ + Enter` · `Esc` |
 | Speak to ask | hold `M`, release to send, `Esc` while holding to cancel |
 | Developer panel | `` ` `` |
@@ -351,12 +375,13 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
 | Path | Owns |
 |---|---|
 | `shared/live.ts`, `shared/svgPoints.ts` | Live action schema, the streaming line parser, SVG path data to ink. Used by both sides. |
-| `server/live.ts` | The persistent Codex session, the collaborator's instructions, one conversation per board. |
-| `src/agent/live.ts`, `src/agent/liveOps.ts` | Describing the board for a turn; applying each action as it arrives. |
+| `server/live.ts` | The persistent Codex and Sonnet sessions, the collaborator's instructions, one conversation per board, fallback. |
+| `src/agent/live.ts`, `src/agent/liveOps.ts` | Describing the board for a turn; applying each action as it arrives; following it with the view. |
+| `src/agent/graph.ts`, `src/agent/tidy.ts`, `src/agent/speech.ts` | Graph layout with dagre; the end-of-turn tidy pass; the pinned speaking voice. |
 | `shared/contracts.ts` | Classic Ask request, proposal, status and error schemas; limits. |
 | `src/board/` | Document schema, pure commands, history, geometry and hit tests. No DOM. |
-| `src/editor/` | Store, the single dispatcher, pointer state machine, keyboard, voice, plain-words commands. |
-| `src/render/` | SVG marks, text/math HTML, measurement, the model-crop renderer. |
+| `src/editor/` | Store, the single dispatcher, pointer state machine, shape recognizer, keyboard, voice, plain-words commands. |
+| `src/render/` | SVG marks, the hand-drawn look (`sketch.ts`), themes, text/math HTML, measurement, the model-crop renderer. |
 | `src/agent/` | Focus resolution, request builder, layout and placement, run lifecycle. |
 | `src/storage/` | IndexedDB, coalesced saves, conflict detection. |
 | `src/ui/` | Canvas, floating controls, dialogs, developer panel. |

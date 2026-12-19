@@ -4,7 +4,7 @@
  * collaborator works on the same board. Nothing is mocked: it runs against the running app and
  * the real model, so every recording differs a little.
  *
- *   node evals/demo.mjs [--out docs/showcase] [--url http://localhost:5173]
+ *   node evals/demo.mjs [--out docs/showcase] [--url http://localhost:5173] [--collaborator sonnet]
  *
  * Writes demo.webm, and demo.gif when ffmpeg is installed.
  */
@@ -17,6 +17,7 @@ import { hand } from './hand.mjs'
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? dflt : process.argv[i + 1] }
 const out = resolve(arg('out', join(import.meta.dirname, '..', 'docs', 'showcase')))
 const url = arg('url', 'http://localhost:5173')
+const collaborator = arg('collaborator')
 const W = 1280, H = 720
 mkdirSync(out, { recursive: true })
 const tmp = join(out, '.rec')
@@ -24,8 +25,8 @@ rmSync(tmp, { recursive: true, force: true })
 
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: tmp, size: { width: W, height: H } } })
-await ctx.addInitScript(() => {
-  try { localStorage.setItem('wb.liveConsent', '1') } catch { /* private mode */ }
+await ctx.addInitScript((who) => {
+  try { localStorage.setItem('wb.liveConsent', '1'); if (who) localStorage.setItem('wb.collaborator', who) } catch { /* private mode */ }
   // Headless recordings have no mouse pointer: draw one, so the person's hand is visible.
   window.addEventListener('DOMContentLoaded', () => {
     const c = document.createElement('div')
@@ -33,7 +34,7 @@ await ctx.addInitScript(() => {
     document.body.appendChild(c)
     window.addEventListener('pointermove', (e) => { c.style.transform = `translate(${e.clientX}px,${e.clientY}px)` }, true)
   })
-})
+}, collaborator ?? null)
 const page = await ctx.newPage()
 await page.goto(url)
 await page.waitForFunction(() => !!window.__wb?.getState().ready && window.__wb.getState().status !== null)
@@ -66,7 +67,13 @@ await say('now draw a little house with a tree, to the right of my triangle')
 // 3. Change it in place.
 mark('edit')
 await say('make the roof red and add a sun above the tree')
-// 4. Pointing.
+// 4. A diagram, laid out for it where the person points (opt-in: the view pans to follow it).
+if (process.argv.includes('--diagram')) {
+  await page.mouse.move(260, 590, { steps: 16 })
+  mark('diagram')
+  await say('right here, a small flowchart of making tea, left to right, with a decision for milk')
+}
+// 5. Pointing.
 await page.mouse.move(640, 640, { steps: 16 })
 mark('point')
 await say('write "drawn together" right here')
