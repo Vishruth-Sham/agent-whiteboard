@@ -15,6 +15,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     launchOptions,
     trace: 'off',
+    // The suite's pixel checks are written for the light board (the app defaults to dark).
+    storageState: { cookies: [], origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: 'wb.theme', value: 'light' }] }] },
   },
   webServer: {
     command: `npm run build && npx tsx server/index.ts --serve-dist`,

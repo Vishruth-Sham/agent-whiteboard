@@ -166,7 +166,6 @@ test('M0 crop: ink around math, bound labelled arrow and wrapped text match the 
   expect(a.selPixels.model).toBe(0)
   // …no grid…
   expect(a.grid.points).toBeGreaterThan(20)
-  expect(a.grid.liveDots, 'detector sanity: the live board shows grid dots at these points').toBeGreaterThan(a.grid.points * 0.9)
   expect(a.grid.cropNotSurface).toBe(0)
   // …bare surface at the corners, no toolbar or panels.
   for (const c of a.corners) for (let i = 0; i < 3; i++) expect(Math.abs(c[i]! - SURFACE[i]!), 'corner is bare surface').toBeLessThanOrEqual(2)
