@@ -5,6 +5,7 @@ import { ERROR_COPY, LIMITS } from '../../shared/contracts.ts'
 import { grantLiveConsent, previewRequest, refreshStatus } from '../agent/run.ts'
 import { COLLABORATOR_LABEL, getCollaborator, getFallback, setCollaborator, setFallback } from '../agent/live.ts'
 import { COLLABORATORS, type Collaborator } from '../../shared/live.ts'
+import { defaultVoice, getVoiceName, setVoiceName, speak, voices } from '../agent/speech.ts'
 import * as a from '../editor/actions.ts'
 import { setState, useEditor } from '../editor/store.ts'
 
@@ -82,7 +83,31 @@ function ModelSettings() {
           <option value="none">None</option>
         </select></label>
       </div>
+      <VoiceSetting />
     </section>
+  )
+}
+
+/** The one voice the collaborator speaks in, so its accent doesn't change from turn to turn. */
+function VoiceSetting() {
+  const [list, setList] = useState(voices)
+  const [name, setName] = useState(getVoiceName)
+  useEffect(() => {
+    if (typeof speechSynthesis === 'undefined') return
+    const on = () => setList(voices())
+    speechSynthesis.addEventListener?.('voiceschanged', on)
+    return () => speechSynthesis.removeEventListener?.('voiceschanged', on)
+  }, [])
+  const english = list.filter((v) => v.lang.startsWith('en'))
+  if (!english.length) return null
+  const def = defaultVoice(list)
+  return (
+    <div className="row">
+      <label>Voice <select aria-label="Voice" data-testid="voice" value={name ?? ''} onChange={(e) => { const n = e.target.value || null; setVoiceName(n); setName(n); speak('Hi, this is how I sound.') }}>
+        <option value="">Default{def ? ` (${def.name})` : ''}</option>
+        {english.map((v) => <option key={v.voiceURI} value={v.name}>{v.name} · {v.lang}</option>)}
+      </select></label>
+    </div>
   )
 }
 

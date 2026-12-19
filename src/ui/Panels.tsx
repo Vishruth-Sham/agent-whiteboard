@@ -44,7 +44,8 @@ export function InvokePanel() {
   const status = useEditor((s) => s.status)
   const busy = run.phase !== 'idle' && run.phase !== 'done' && run.phase !== 'stopped'
   const mode = status?.mode ?? 'unavailable'
-  const label = status?.providerLabel ?? 'AI'
+  const agentLabel = useEditor((s) => s.agentLabel)
+  const label = (status?.realtime && agentLabel) || (status?.providerLabel ?? 'AI')
   const chip = mode === 'demo' ? 'Demo' : mode === 'live' ? 'Live' : 'Unavailable'
   const phaseText = run.phase === 'requesting' ? `Asking ${label}` : status?.realtime && run.phase === 'placing' ? 'Drawing' : PHASE[run.phase]
   return (
@@ -187,7 +188,7 @@ export function Say() {
   const say = useEditor((s) => s.say)
   const heard = useEditor((s) => s.heard)
   const listening = useEditor((s) => s.listening)
-  const label = useEditor((s) => s.status?.providerLabel ?? 'AI')
+  const label = useEditor((s) => (s.status?.realtime && s.agentLabel) || (s.status?.providerLabel ?? 'AI'))
   if (listening !== null || (!say && !heard)) return null
   return (
     <div className={`listening say${say ? '' : ' heard'}`} data-testid="say" role="status">

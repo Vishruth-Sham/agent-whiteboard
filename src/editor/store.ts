@@ -66,6 +66,8 @@ export type EditorState = {
   liveGhost: { lines: Point[][]; ink: string; width: number } | null
   /** A short spoken aside from the live collaborator; null when silent. */
   say: string | null
+  /** Which live model the latest turn is with, after any fallback: labels the status and its words. */
+  agentLabel: string | null
   /** What hold-to-talk heard, shown briefly while the collaborator starts on it. */
   heard: string | null
 }
@@ -99,6 +101,7 @@ export const initialState = (): EditorState => ({
   drawIds: [],
   liveGhost: null,
   say: null,
+  agentLabel: null,
   heard: null,
 })
 

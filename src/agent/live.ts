@@ -17,6 +17,7 @@ import { expandGraph } from './graph.ts'
 import { AGENT, newId, type Board, type Id, type Point, type Rect } from '../board/types.ts'
 import { commit, editingRect, env } from '../editor/actions.ts'
 import { tidy } from './tidy.ts'
+import { speak } from './speech.ts'
 import { getState, notify, setState, subscribe, viewportWorld } from '../editor/store.ts'
 import { renderCrop } from '../render/crop.ts'
 import { recentHumanEdits } from './focus.ts'
@@ -220,14 +221,7 @@ function say(r: Run, text: string): void {
   clearTimeout(sayTimer)
   setState({ say: text, announce: `${r.label}: ${text}` })
   sayTimer = setTimeout(() => setState({ say: null }), Math.min(9000, 2500 + text.length * 55))
-  if (r.voice && typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined') {
-    try {
-      speechSynthesis.cancel()
-      const u = new SpeechSynthesisUtterance(text)
-      u.rate = 1.12
-      speechSynthesis.speak(u)
-    } catch { /* speech is a nicety */ }
-  }
+  if (r.voice) speak(text)
 }
 
 function placeFrame(r: Run, op: Extract<LiveOp, { op: 'frame' }>): void {
@@ -466,7 +460,7 @@ function fail(code: ErrorCode): void {
 export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voice?: boolean }): Promise<void> {
   if (run) cancelLive('replace')
   const s = getState()
-  const label = getCollaborator() === 'sonnet' ? 'Sonnet' : (s.status?.providerLabel ?? 'AI')
+  const label = COLLABORATOR_LABEL[getCollaborator()]
   let names = namesByBoard.get(s.board.id)
   if (!names) namesByBoard.set(s.board.id, (names = new Map()))
   const r: Run = {
@@ -486,6 +480,7 @@ export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voic
     run: { phase: 'requesting', runId: r.runId, focusRects: [] },
     presence: { actorId: AGENT, worldPoint: sb ? { x: sb.x + sb.w + 8, y: sb.y + sb.h } : at ?? { x: view.x + view.w / 2, y: view.y + view.h / 2 }, phase: 'waiting', runId: r.runId, label },
     highlightIds: [],
+    agentLabel: label,
     announce: `${label} is on it`,
     ...(opts.voice && said ? { say: null, heard: said } : {}),
   })
@@ -523,6 +518,7 @@ export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voic
       else if (ev.t === 'error') failed = ev.code as ErrorCode
       else if (ev.t === 'fallback') {
         r.label = COLLABORATOR_LABEL[ev.to]
+        setState({ agentLabel: r.label, ...(getState().presence?.runId === r.runId ? { presence: { ...getState().presence!, label: r.label } } : {}) })
         notify({ tone: 'info', text: `${COLLABORATOR_LABEL[ev.from]} ${ev.code === 'RATE_LIMIT' ? 'is at its usage limit' : "didn't answer"}, so ${r.label} is drawing instead.`, actions: ['dismiss'] })
       }
     }
