@@ -202,6 +202,10 @@ export const ShapeSchema = z.discriminatedUnion('type', [
     color: ColorSchema.optional(),
     /** Wrap width; default 280. */
     width: z.number().finite().min(40).max(1200).optional(),
+    /** Centre the text inside its width (x is then the left edge of that width). */
+    center: z.boolean().optional(),
+    /** Exact font size; overrides size. Used for drawings made by programs. */
+    fontSize: z.number().finite().min(8).max(96).optional(),
   }),
   z.strictObject({
     type: z.literal('plot'),

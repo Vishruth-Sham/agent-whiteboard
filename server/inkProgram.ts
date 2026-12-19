@@ -35,8 +35,70 @@ async function loadInk(): Promise<new (file: string) => InkBoard> {
 
 export class InkError extends Error {}
 
+type Box = InkNode['bounds']
+const area = (b: Box) => b.width * b.height
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? w * h : 0
+}
+const inside = (a: Box, b: Box, slack = 2) => a.x >= b.x - slack && a.y >= b.y - slack && a.x + a.width <= b.x + b.width + slack && a.y + a.height <= b.y + b.height + slack
+const fmt = (b: Box) => `(${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}×${Math.round(b.height)})`
+
+/**
+ * Layout mistakes a person would spot at a glance: labels on top of each other, a label sticking
+ * out of the box it sits in, boxes that half-cover each other. Coordinates are the program's own.
+ */
+export function lintNodes(nodes: InkNode[]): string[] {
+  const leaves = nodes.filter((n) => !n.children)
+  const texts = leaves.filter((n) => n.type === 'text')
+  const boxes = leaves.filter((n) => ['rect', 'circle', 'ellipse'].includes(n.type) && area(n.bounds) > 400)
+  const label = (n: InkNode) => n.type === 'text' ? `text "${String(n.geometry.text).slice(0, 40)}" ${fmt(n.bounds)}` : `${n.type} ${fmt(n.bounds)}`
+  const issues: string[] = []
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i]!, b = texts[j]!
+    if (overlap(a.bounds, b.bounds) > 0.15 * Math.min(area(a.bounds), area(b.bounds))) issues.push(`${label(a)} overlaps ${label(b)}`)
+  }
+  for (const t of texts) for (const b of boxes) {
+    const o = overlap(t.bounds, b.bounds)
+    if (o > 0.15 * area(t.bounds) && o < 0.9 * area(t.bounds)) issues.push(`${label(t)} sticks out of ${label(b)}`)
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i]!, b = boxes[j]!
+    if (inside(a.bounds, b.bounds) || inside(b.bounds, a.bounds)) continue
+    if (overlap(a.bounds, b.bounds) > 0.1 * Math.min(area(a.bounds), area(b.bounds))) issues.push(`${label(a)} overlaps ${label(b)}`)
+  }
+  // Lines drawn straight through a label.
+  const strokes = leaves.filter((n) => typeof n.geometry.d === 'string' && n.type !== 'text')
+  for (const t of texts) {
+    const tb = { x: t.bounds.x + 3, y: t.bounds.y + 4, width: t.bounds.width - 6, height: t.bounds.height - 8 }
+    if (tb.width <= 0 || tb.height <= 0) continue
+    for (const st of strokes) {
+      if (!overlap(st.bounds.width && st.bounds.height ? st.bounds : { ...st.bounds, width: st.bounds.width || 1, height: st.bounds.height || 1 }, tb)) continue
+      const hit = samplePath(st.geometry.d!, 6).some(({ pts }) => pts.some((p, i) => {
+        if (!i) return false
+        const a = apply(st.matrix, pts[i - 1]!), b = apply(st.matrix, p)
+        for (let k = 0; k <= 8; k++) {
+          const x = a.x + ((b.x - a.x) * k) / 8, y = a.y + ((b.y - a.y) * k) / 8
+          if (x > tb.x && x < tb.x + tb.width && y > tb.y && y < tb.y + tb.height) return true
+        }
+        return false
+      }))
+      if (hit) { issues.push(`a line ${fmt(st.bounds)} runs through ${label(t)}`); break }
+    }
+  }
+  return [...new Set(issues)].slice(0, 12)
+}
+
+export type InkResult = { drawing: Drawing; issues: string[] }
+
 /** Run an Ink program on a fresh in-memory board and return its marks as a local drawing. */
 export async function runInkProgram(source: string): Promise<Drawing> {
+  return (await runInk(source)).drawing
+}
+
+/** As runInkProgram, plus a list of layout problems in the result. */
+export async function runInk(source: string): Promise<InkResult> {
   const Board = await loadInk()
   const board = new Board(':memory:')
   try {
@@ -48,17 +110,13 @@ export async function runInkProgram(source: string): Promise<Drawing> {
     const nodes = board.inspect().objects
     const drawing = inkToDrawing(nodes)
     if (!drawing.shapes.length) throw new InkError('The program drew nothing')
-    return drawing
+    return { drawing, issues: lintNodes(nodes) }
   } finally {
     board.close()
   }
 }
 
 // ---- colours: Ink takes any CSS colour, the board a small palette ------------------------
-const PALETTE: Record<(typeof DRAW_COLORS)[number], [number, number, number]> = {
-  blue: [35, 77, 134], red: [192, 57, 43], green: [46, 125, 79], orange: [194, 106, 18],
-  purple: [106, 63, 181], gray: [107, 112, 120], black: [35, 40, 45],
-}
 const NAMED: Record<string, string> = {
   black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000', lime: '#00ff00', blue: '#0000ff',
   navy: '#000080', teal: '#008080', cyan: '#00ffff', aqua: '#00ffff', orange: '#ffa500', yellow: '#ffd700', gold: '#ffd700',
@@ -86,17 +144,22 @@ export function paletteOf(c: string | undefined): (typeof DRAW_COLORS)[number] |
   const v = rgb(c)
   if (!v) return 'blue'
   if (Math.min(...v) > 235) return undefined
-  let best: (typeof DRAW_COLORS)[number] = 'blue'
-  let bd = Infinity
-  // Compare hue-ish direction, not only distance, so light tints still pick their family.
-  const norm = (a: number[]) => { const m = Math.max(1, ...a); return a.map((x) => x / m) }
-  const nv = norm(v)
-  for (const [name, p] of Object.entries(PALETTE) as Array<[(typeof DRAW_COLORS)[number], [number, number, number]]>) {
-    const np = norm(p)
-    const d = np.reduce((s, x, i) => s + (x - nv[i]!) ** 2, 0) + 0.15 * p.reduce((s, x, i) => s + ((x - v[i]!) / 255) ** 2, 0)
-    if (d < bd) { bd = d; best = name }
-  }
-  return best
+  // Greys and near-black are achromatic: decide by lightness, never by hue.
+  const [r, g, b] = v
+  const max = Math.max(r, g, b), min = Math.min(r, g, b)
+  if (max < 60 || max - min < Math.max(40, 0.3 * max)) return max < 110 ? 'black' : 'gray'
+  // Otherwise by hue: red 0, orange/yellow ~30–60, green ~120, blue ~210, purple ~275.
+  let h: number
+  const d = max - min
+  if (max === r) h = ((g - b) / d) % 6
+  else if (max === g) h = (b - r) / d + 2
+  else h = (r - g) / d + 4
+  h = (h * 60 + 360) % 360
+  if (h < 15 || h >= 330) return 'red'
+  if (h < 70) return 'orange'
+  if (h < 190) return 'green'
+  if (h < 255) return 'blue'
+  return 'purple'
 }
 
 // ---- geometry -------------------------------------------------------------------------
@@ -170,13 +233,17 @@ export function inkToDrawing(nodes: InkNode[]): Drawing {
     }
     switch (n.type) {
       case 'text': {
+        // Ink centres one line of Arial on its matrix origin; the board's font differs in width, so
+        // keep the centre, a slightly smaller size, and centre the text inside a generous width.
         const b = n.bounds
-        const size = Number(g.size ?? 18) * Math.sqrt(Math.abs(m[0] * m[3]))
+        const size = Number(g.size ?? 18) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]))
+        const fontSize = Math.min(96, Math.max(8, Math.round(size * 0.94 * 10) / 10))
         const ink = paletteOf(n.style.fill) ?? 'blue'
+        const cx = b.x + b.width / 2, cy = b.y + b.height / 2
+        const width = Math.min(1200, Math.max(40, Math.ceil(b.width * 1.5 + 24)))
         shapes.push({
-          type: 'text', x: r1(b.x), y: r1(b.y - 2), content: String(g.text ?? '').slice(0, 360) || ' ',
-          size: size <= 15 ? 'small' : size <= 22 ? 'normal' : 'large', color: ink,
-          width: Math.min(1200, Math.max(40, Math.ceil(b.width * 1.25 + 16))),
+          type: 'text', x: r1(cx - width / 2), y: r1(cy - fontSize * 0.68), content: String(g.text ?? '').slice(0, 360) || ' ',
+          size: size <= 15 ? 'small' : size <= 22 ? 'normal' : 'large', fontSize, center: true, color: ink, width,
         })
         break
       }

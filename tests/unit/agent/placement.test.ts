@@ -24,3 +24,16 @@ describe('free space and model-chosen placement', () => {
     expect(intersects({ ...moved.origin, w: 200, h: 60 }, boundsOf(s.board.items.a!, s.board, M))).toBe(false)
   })
 })
+
+describe('model-chosen spot stays on screen', () => {
+  it('moves a spot that would hang off the visible area', async () => {
+    const { placeAt } = await import('../../../src/agent/layout.ts')
+    const { emptyBoard } = await import('../../../src/board/types.ts')
+    const { M } = await import('../helpers.ts')
+    const input = { board: emptyBoard(), anchorId: 'x', side: 'auto' as const, viewport: { x: 0, y: 0, w: 1440, h: 900 }, measurer: M }
+    const p = placeAt({ w: 380, h: 120 }, { x: 1140, y: 805 }, input)
+    expect(p).not.toBeNull()
+    expect(p!.origin.x + 380).toBeLessThanOrEqual(1440)
+    expect(p!.origin.y + 120).toBeLessThanOrEqual(900)
+  })
+})

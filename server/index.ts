@@ -26,7 +26,7 @@ import {
 } from '../shared/contracts.ts'
 import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/claudeAgent.ts'
 import { CodexExecProvider } from './providers/codexExec.ts'
-import { InkError, runInkProgram } from './inkProgram.ts'
+import { InkError, runInk } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
 
 export const DEFAULT_PORT = 8787
@@ -510,22 +510,41 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
         return Promise.race([pending, aborted])
       }
       let rawProposal = await proposeOnce(ask)
-      // An Ink program runs here and becomes an ordinary drawing. A failing program gets one retry
-      // with the error, the way a person would fix a typo.
-      for (let attempt = 0; hasProgram(rawProposal); attempt++) {
+      // An Ink program runs here and becomes an ordinary drawing. A program that fails, or whose
+      // picture has obvious layout mistakes (overlapping labels or boxes), gets one revision round
+      // with the problems listed, the way a person would look at it and fix it.
+      let revised = false
+      let fallback: { proposal: unknown; issues: number } | null = null
+      while (hasProgram(rawProposal)) {
         const program = (rawProposal as { program: string }).program
+        let repair: string
         try {
-          const drawing = await runInkProgram(program)
-          trace('tool', `Ran Ink program (${program.length} chars) → ${drawing.shapes.length} shapes`)
+          const { drawing, issues } = await runInk(program)
+          trace('tool', `Ran Ink program (${program.length} chars) → ${drawing.shapes.length} shapes${issues.length ? `, ${issues.length} layout problem(s):\n- ${issues.join('\n- ')}` : ''}`)
           const { program: _p, ...rest } = rawProposal as Record<string, unknown>
           void _p
-          rawProposal = { ...rest, drawing } as unknown as typeof rawProposal
+          const converted = { ...rest, drawing } as unknown as typeof rawProposal
+          if (!issues.length) { rawProposal = converted; break }
+          if (fallback && fallback.issues <= issues.length) { rawProposal = fallback.proposal as typeof rawProposal; break }
+          if (revised) { rawProposal = converted; break }
+          fallback = { proposal: converted, issues: issues.length }
+          repair = `Your previous answer's Ink program ran, but its picture has layout problems (coordinates are the program's own, x y width×height):\n- ${issues.join('\n- ')}\nMove or resize things so nothing overlaps, keeping the same content. Here is the program:\n${program.slice(0, 4000)}`
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           trace('error', `Ink program failed: ${msg}\n${program}`)
-          if (attempt > 0 || clientGone || timedOut || !(err instanceof InkError)) throw new BoardError('INVALID_PROPOSAL')
-          stats.providerCalls++
-          rawProposal = await proposeOnce({ ...ask, repair: `Your previous answer's Ink program failed with: ${msg}. Here it is:\n${program.slice(0, 4000)}` })
+          if (fallback) { rawProposal = fallback.proposal as typeof rawProposal; break }
+          if (revised || !(err instanceof InkError)) throw new BoardError('INVALID_PROPOSAL')
+          repair = `Your previous answer's Ink program failed with: ${msg}. Here it is:\n${program.slice(0, 4000)}`
+        }
+        if (clientGone || timedOut) break
+        revised = true
+        stats.providerCalls++
+        trace('info', 'Asking for a revised program.')
+        try {
+          rawProposal = await proposeOnce({ ...ask, repair: repair.slice(0, 5000) })
+        } catch (err) {
+          if (!fallback) throw err
+          rawProposal = fallback.proposal as typeof rawProposal
         }
       }
 

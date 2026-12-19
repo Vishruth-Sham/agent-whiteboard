@@ -34,6 +34,15 @@ describe('Ink programs', () => {
     expect(paletteOf('#ffffff')).toBeUndefined()
     expect(paletteOf('none')).toBeUndefined()
     expect(paletteOf('#ff9800')).toBe('orange')
+    expect(paletteOf('black')).toBe('black')
+    expect(paletteOf('#111827')).toBe('black')
+    expect(paletteOf('#333')).toBe('black')
+    expect(paletteOf('gray')).toBe('gray')
+    expect(paletteOf('#64748b')).toBe('gray')
+    expect(paletteOf('#1565c0')).toBe('blue')
+    expect(paletteOf('#7b1fa2')).toBe('purple')
+    expect(paletteOf('#fbc02d')).toBe('orange')
+    expect(paletteOf('teal')).toBe('green')
   })
   it('samples curves, arcs and subpaths', () => {
     const sp = samplePath('M0 0 L10 0 Z M20 20 Q30 40 40 20 A10 10 0 0 1 60 20')
@@ -41,5 +50,26 @@ describe('Ink programs', () => {
     expect(sp[0]!.closed).toBe(true)
     expect(sp[1]!.pts.length).toBeGreaterThan(12)
     expect(sp[1]!.pts.at(-1)!.x).toBeCloseTo(60)
+  })
+})
+
+describe('Ink layout check', () => {
+  it('flags overlapping labels and half-covered boxes, and passes a clean layout', async () => {
+    const { runInk } = await import('../../../server/inkProgram.ts')
+    const bad = await runInk(`rect(120,50).at(100,100); text('Embeddings').at(100,100); rect(120,50).at(180,100); text('Attention').at(150,100)`)
+    expect(bad.issues.some((i) => /overlaps text "Attention"/.test(i))).toBe(true)
+    expect(bad.issues.some((i) => /rect .* overlaps rect/.test(i))).toBe(true)
+    const good = await runInk(`const a=rect(140,50).at(100,100); text('Embeddings').centerIn(a); const b=rect(140,50).rightOf(a,40); text('Attention').centerIn(b); const f=rect(400,120).at(170,100)`)
+    expect(good.issues).toEqual([])
+  })
+})
+
+describe('lines through labels', () => {
+  it('flags a line drawn through text but not one ending beside it', async () => {
+    const { runInk } = await import('../../../server/inkProgram.ts')
+    const through = await runInk(`text('Residual + norm after each sublayer', 14).at(200,100); line([200,40],[200,160])`)
+    expect(through.issues.some((i) => /runs through text "Residual/.test(i))).toBe(true)
+    const beside = await runInk(`const t=text('Output', 14).at(200,100); line([200,40],[200,t.top.y-4])`)
+    expect(beside.issues).toEqual([])
   })
 })

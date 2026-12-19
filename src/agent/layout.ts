@@ -356,7 +356,11 @@ export function freeRegions(board: Board, m: Measurer, area: Rect, focus: Rect, 
 export function placeAt(size: { w: number; h: number }, at: Point, input: PlaceInput): Placement | null {
   const bounds = new Map<Id, Rect>()
   for (const id of input.board.order) bounds.set(id, boundsOf(input.board.items[id]!, input.board, input.measurer))
-  const tryAt = (x: number, y: number) => isFree({ x, y, w: size.w, h: size.h }, input.board, input.measurer, input.reserved, bounds)
+  // The model's spot must also be on screen when the answer fits on screen at all.
+  const v = input.viewport
+  const fitsView = size.w <= v.w - 32 && size.h <= v.h - 32
+  const onScreen = (x: number, y: number) => !fitsView || (x >= v.x + 16 && y >= v.y + 16 && x + size.w <= v.x + v.w - 16 && y + size.h <= v.y + v.h - 16)
+  const tryAt = (x: number, y: number) => onScreen(x, y) && isFree({ x, y, w: size.w, h: size.h }, input.board, input.measurer, input.reserved, bounds)
   if (tryAt(at.x, at.y)) return { origin: at, side: 'right', fallback: false, cost: 0 }
   for (let ring = 1; ring <= 12; ring++) {
     const d = ring * 24

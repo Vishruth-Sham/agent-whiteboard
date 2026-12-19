@@ -146,7 +146,7 @@ export function drawingDrafts(d: Drawing, dx = 0, dy = 0): ItemDraft[] {
       case 'text':
         out.push({
           id: newId('i'), kind: 'text', at: { x: sh.x, y: sh.y }, width: sh.math ? 2400 : sh.width ?? 280, source: sh.content,
-          format: sh.math ? 'math' : 'rich', fontSize: FONT[sh.size ?? 'normal'], style: { ink: INK[sh.color ?? 'blue'], strokeWidth: 1 }, groupId,
+          format: sh.math ? 'math' : 'rich', fontSize: sh.fontSize ?? FONT[sh.size ?? 'normal'], ...(sh.center ? { align: 'center' as const } : {}), style: { ink: INK[sh.color ?? 'blue'], strokeWidth: 1 }, groupId,
         })
         break
       case 'plot':
