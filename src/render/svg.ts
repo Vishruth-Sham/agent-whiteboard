@@ -3,6 +3,7 @@
  * renderer both use these, so geometry and styles cannot drift apart.
  * Inputs are validated numbers and colours; no user text reaches this file.
  */
+import { ink, tint } from './theme.ts'
 import { arrowPoints, type Measurer } from '../board/geometry.ts'
 import type { ArrowItem, Board, Item, Point } from '../board/types.ts'
 
@@ -40,7 +41,7 @@ export function arrowHead(pts: Point[], size: number): string {
 
 export function arrowSvg(a: ArrowItem, pts: Point[]): string {
   const sw = a.style.strokeWidth
-  const common = `fill="none" stroke="${a.style.ink}" stroke-width="${n(sw)}" stroke-linecap="round" stroke-linejoin="round"`
+  const common = `fill="none" stroke="${ink(a.style.ink)}" stroke-width="${n(sw)}" stroke-linecap="round" stroke-linejoin="round"`
   const line = `<path d="${polyPath(pts)}" ${common}${a.dash ? ` stroke-dasharray="${n(sw * 3.5)} ${n(sw * 3)}"` : ''}/>`
   const head = a.head === 'none' ? '' : `<path d="${arrowHead(pts, 7 + sw * 2.2)}" ${common}/>`
   return line + head
@@ -48,14 +49,14 @@ export function arrowSvg(a: ArrowItem, pts: Point[]): string {
 
 export function itemSvg(it: Item, board: Board, m: Measurer): string {
   const s = it.style
-  const stroke = `stroke="${s.ink}" stroke-width="${n(s.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"`
+  const stroke = `stroke="${ink(s.ink)}" stroke-width="${n(s.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"`
   switch (it.kind) {
     case 'ink':
-      return `<path d="${inkPath(it.points)}" fill="${s.fill ?? 'none'}" ${stroke}/>`
+      return `<path d="${inkPath(it.points)}" fill="${s.fill ? tint(s.fill) : 'none'}" ${stroke}/>`
     case 'rect':
-      return `<rect x="${n(it.box.x)}" y="${n(it.box.y)}" width="${n(it.box.w)}" height="${n(it.box.h)}" rx="6" fill="${s.fill ?? 'none'}" ${stroke}/>`
+      return `<rect x="${n(it.box.x)}" y="${n(it.box.y)}" width="${n(it.box.w)}" height="${n(it.box.h)}" rx="6" fill="${s.fill ? tint(s.fill) : 'none'}" ${stroke}/>`
     case 'ellipse':
-      return `<ellipse cx="${n(it.box.x + it.box.w / 2)}" cy="${n(it.box.y + it.box.h / 2)}" rx="${n(it.box.w / 2)}" ry="${n(it.box.h / 2)}" fill="${s.fill ?? 'none'}" ${stroke}/>`
+      return `<ellipse cx="${n(it.box.x + it.box.w / 2)}" cy="${n(it.box.y + it.box.h / 2)}" rx="${n(it.box.w / 2)}" ry="${n(it.box.h / 2)}" fill="${s.fill ? tint(s.fill) : 'none'}" ${stroke}/>`
     case 'arrow':
       return arrowSvg(it, arrowPoints(it, board, m))
     case 'text':

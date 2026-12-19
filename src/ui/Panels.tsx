@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cancelRun, invoke, showResult } from '../agent/run.ts'
 import { getCollaborator, setCollaborator } from '../agent/live.ts'
+import { getTheme, setTheme } from '../render/theme.ts'
 import type { Collaborator } from '../../shared/live.ts'
 import * as a from '../editor/actions.ts'
 import { notify, setState, useEditor, type NoticeAction, type Tool } from '../editor/store.ts'
@@ -119,6 +120,7 @@ export function DocMenu() {
         <div className="menu" role="menu">
           {item('Rename…', () => { const t = window.prompt('Board title', title); if (t !== null) a.renameBoard(t) })}
           {item('New board', () => void a.newBoard())}
+          {item(getTheme() === 'dark' ? 'Light board' : 'Dark board', () => setTheme(getTheme() === 'dark' ? 'light' : 'dark'))}
           <hr />
           {item('Undo', a.undoAction, { disabled: !canUndo, hint: `${MOD} Z` })}
           {item('Redo', a.redoAction, { disabled: !canRedo, hint: `${MOD} ⇧ Z` })}

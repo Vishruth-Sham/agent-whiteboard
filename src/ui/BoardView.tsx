@@ -1,4 +1,5 @@
 /** The canvas: one transformed world (SVG vectors + HTML text) and screen-space chrome above it. */
+import { ink, tint } from '../render/theme.ts'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { translateItem } from '../board/commands.ts'
 import { arrowLabelBox, arrowPoints, boundsOf, intersects, pad, toScreen, union, type Camera } from '../board/geometry.ts'
@@ -34,7 +35,7 @@ const TextNode = memo(function TextNode({ it, x, fresh }: { it: TextItem; x: num
       className={fresh ? `${textClass(it)} write-in` : textClass(it)}
       data-role={it.role}
       data-item={it.id}
-      style={{ left: x, top: it.at.y, fontSize: it.fontSize, maxWidth: it.width, color: it.style.ink, background: it.style.fill }}
+      style={{ left: x, top: it.at.y, fontSize: it.fontSize, maxWidth: it.width, color: ink(it.style.ink), background: it.style.fill ? tint(it.style.fill) : undefined }}
       dangerouslySetInnerHTML={{ __html: textInnerHtml(it) }}
     />
   )
@@ -296,7 +297,7 @@ export function BoardView() {
     const a = { id: 'ghost', kind: 'arrow' as const, from: preview.from, to: preview.to, bends: [], style: { ink: '#23282D', strokeWidth: 2.2 } }
     ghost = arrowSvg(a as never, arrowPoints(a as never, board, env.measurer))
   }
-  if (liveGhost) for (const line of liveGhost.lines) if (line.length) ghost += `<path d="${inkPath(line)}" fill="none" stroke="${liveGhost.ink}" stroke-width="${liveGhost.width}" stroke-linecap="round" stroke-linejoin="round"/>`
+  if (liveGhost) for (const line of liveGhost.lines) if (line.length) ghost += `<path d="${inkPath(line)}" fill="none" stroke="${ink(liveGhost.ink)}" stroke-width="${liveGhost.width}" stroke-linecap="round" stroke-linejoin="round"/>`
   const grid = 24 * cam.zoom
   const cursor = space ? 'grab' : tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair'
   return (
@@ -315,7 +316,7 @@ export function BoardView() {
         </svg>
         <div className="texts">
           {texts.map(({ it, x }) => <TextNode key={it.id} it={it} x={x} v={fontVersion} fresh={drawIds.includes(it.id)} />)}
-          {labels.map((l) => <div key={l.id} className="wb-label" style={{ left: l.r.x, top: l.r.y, color: l.ink }}>{l.text}</div>)}
+          {labels.map((l) => <div key={l.id} className="wb-label" style={{ left: l.r.x, top: l.r.y, color: ink(l.ink) }}>{l.text}</div>)}
         </div>
         {editing && <TextEditor key={editing.id} />}
       </div>

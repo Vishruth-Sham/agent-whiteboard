@@ -3,6 +3,7 @@
  * element that shares ITEM_CSS with the board; results are cached by
  * source/style/width/font version.
  */
+import { ink, tint } from './theme.ts'
 import type { Measurer } from '../board/geometry.ts'
 import type { TextItem } from '../board/types.ts'
 import { textToHtml, escapeHtml } from './textHtml.ts'
@@ -38,7 +39,7 @@ export function textClass(it: TextLike): string {
   return `wb-text ${it.format}${it.style.fill ? ' filled' : ''}${it.align === 'center' ? ' center' : ''}`
 }
 export function textInlineStyle(it: TextLike): string {
-  return `font-size:${it.fontSize}px;max-width:${it.width}px;color:${it.style.ink};${it.style.fill ? `background:${it.style.fill};` : ''}`
+  return `font-size:${it.fontSize}px;max-width:${it.width}px;color:${ink(it.style.ink)};${it.style.fill ? `background:${tint(it.style.fill)};` : ''}`
 }
 /** A zero-width space keeps an empty line measurable. */
 export const textInnerHtml = (it: Pick<TextItem, 'source' | 'format'>) => textToHtml(it.source, it.format) || '&#8203;'

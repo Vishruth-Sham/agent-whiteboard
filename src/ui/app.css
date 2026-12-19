@@ -152,3 +152,28 @@ button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px so
 .listening.say .say-text{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .listening.say.heard{opacity:.75}
 @media (prefers-reduced-motion:reduce){.agent-cursor.live{transition:none}.draw-in path,.draw-in rect,.draw-in ellipse,.write-in{animation:none;stroke-dasharray:none}}
+
+/* ---- dark board (the default; light is in the document menu) ---- */
+:root[data-theme=dark]{--surface:#17181A;--ink:#E6E4DE;--agent:#8EB6F4;--sel:#7C9CFF;--line:#34363B;--panel:#212226;--muted:#9A9EA6;color-scheme:dark}
+:root[data-theme=dark] .board.grid{background-image:radial-gradient(circle,#34363B 1px,transparent 1.2px)}
+:root[data-theme=dark] .wb-editor{background:rgba(23,24,26,.92)}
+:root[data-theme=dark] .chrome .handle{fill:#17181A}
+:root[data-theme=dark] .panel{box-shadow:0 1px 3px rgba(0,0,0,.4)}
+:root[data-theme=dark] .icon:hover,:root[data-theme=dark] .pct:hover,:root[data-theme=dark] .doc-btn:hover,:root[data-theme=dark] .menu button:hover:not(:disabled),:root[data-theme=dark] .objlist button:hover{background:#2C2E33}
+:root[data-theme=dark] .icon[aria-pressed=true]{background:#28324F;color:#AFC3FF}
+:root[data-theme=dark] .btn{background:#2A2B30}
+:root[data-theme=dark] .btn.primary{background:#3D5FA8;border-color:#3D5FA8;color:#fff}
+:root[data-theme=dark] .btn.primary:hover{background:#4A6DB8}
+:root[data-theme=dark] .chip{background:#2A2B30;color:var(--ink)}
+:root[data-theme=dark] .chip.live{background:#18301F;border-color:#2C5A38;color:#8FD9A4}
+:root[data-theme=dark] .chip.demo{background:#3A2E16;border-color:#6A5428;color:#F0D49A}
+:root[data-theme=dark] .chip.unavailable{background:#3B2220;border-color:#6A3A30;color:#F09A76}
+:root[data-theme=dark] .menu,:root[data-theme=dark] .who-pop,:root[data-theme=dark] .dialog,:root[data-theme=dark] .who-btn,:root[data-theme=dark] .edge,:root[data-theme=dark] .dev-toggle{background:var(--panel);color:var(--ink)}
+:root[data-theme=dark] .menu,:root[data-theme=dark] .dialog{box-shadow:0 10px 40px rgba(0,0,0,.5)}
+:root[data-theme=dark] .dialog code,:root[data-theme=dark] .dialog pre{background:#2A2B30}
+:root[data-theme=dark] .hint{color:#5E6168}
+:root[data-theme=dark] .listening,:root[data-theme=dark] .notice:not(.error){background:#2A2B30;color:var(--ink)}
+:root[data-theme=dark] .link{color:#AFC3FF}
+:root[data-theme=dark] .agent-cursor span{color:#101114}
+:root[data-theme=dark] .wb-text code{background:rgba(255,255,255,.08)}
+:root[data-theme=dark] select{background:#2A2B30;color:var(--ink)}
