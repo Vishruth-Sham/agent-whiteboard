@@ -301,6 +301,8 @@ export const StatusSchema = z.strictObject({
   providerName: z.string().max(64),
   configured: z.boolean(),
   detail: z.string().max(200).optional(),
+  /** The bridge can stream drawing operations live (/api/live) instead of one answer at the end. */
+  realtime: z.boolean().optional(),
 })
 export type Status = z.infer<typeof StatusSchema>
 

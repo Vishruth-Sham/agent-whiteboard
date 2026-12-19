@@ -139,3 +139,16 @@ button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px so
 .dev-kind{font-weight:700;color:#E8E8E3}
 .dev-entry pre{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .dev-entry.thinking pre{color:#C9C9F5}
+
+/* live collaborator: marks stroke themselves in, text wipes in, the cursor glides between them */
+.agent-cursor.live{transition:transform .16s ease-out,opacity .35s}
+.draw-in path,.draw-in rect,.draw-in ellipse{stroke-dasharray:1 1;stroke-dashoffset:1;animation:draw-in .5s ease-out forwards,fill-in .5s ease-out}
+@keyframes draw-in{to{stroke-dashoffset:0}}
+@keyframes fill-in{from{fill-opacity:0}60%{fill-opacity:0}to{fill-opacity:1}}
+.write-in{animation:write-in .45s ease-out}
+@keyframes write-in{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.listening.say{white-space:normal}
+.listening.say .say-who{flex:none;font-weight:700;font-size:12px;letter-spacing:.02em;opacity:.7}
+.listening.say .say-text{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.listening.say.heard{opacity:.75}
+@media (prefers-reduced-motion:reduce){.agent-cursor.live{transition:none}.draw-in path,.draw-in rect,.draw-in ellipse,.write-in{animation:none;stroke-dasharray:none}}

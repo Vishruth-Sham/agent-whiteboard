@@ -28,6 +28,8 @@ import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/cla
 import { CodexExecProvider } from './providers/codexExec.ts'
 import { InkError, runInk } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
+import { CodexLive, FixtureLive, type LiveEngine } from './live.ts'
+import { LIVE_LIMITS, LiveRequestSchema, OpParser, type LiveEvent } from '../shared/live.ts'
 
 export const DEFAULT_PORT = 8787
 export const DEFAULT_TIMEOUT_MS = 75_000
@@ -145,6 +147,8 @@ export type ServerOptions = {
   dev?: boolean
   /** Safe one-line diagnostics. Default console.log. */
   log?: (line: string) => void
+  /** Live collaborator engine. Omit to pick one from the provider: Codex streams live, the demo only with BOARD_LIVE=1. `null` turns it off. */
+  live?: LiveEngine | null
 }
 
 export type BoardServer = {
@@ -401,6 +405,13 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     (opts.testHooks ?? env.BOARD_TEST_HOOKS === '1') && provider instanceof FixtureProvider && status.mode === 'demo'
 
   const stats = { askCount: 0, providerCalls: 0 }
+  const live: LiveEngine | null =
+    opts.live !== undefined ? opts.live
+    : env.BOARD_LIVE === '0' || !provider || opts.provider !== undefined ? null
+    : provider instanceof CodexExecProvider ? new CodexLive(env)
+    : provider instanceof FixtureProvider && env.BOARD_LIVE === '1' ? new FixtureLive()
+    : null
+  if (live) status = { ...status, realtime: true }
 
   // ---- developer mode: ring buffer + server-sent events ----------------------
   const devOn = opts.dev ?? env.BOARD_DEV === '1'
@@ -430,6 +441,88 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
 
   const recentRunIds = new Set<string>()
   let active = false
+
+  // ---- live collaborator: a stream of drawing operations, one JSON line each ----
+  let liveAbort: AbortController | null = null
+  async function handleLive(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!isJson(req)) {
+      req.resume()
+      return sendError(res, 'BAD_REQUEST')
+    }
+    if (!live) {
+      req.resume()
+      return sendError(res, 'NOT_CONFIGURED')
+    }
+    const raw = await readBody(req, LIMITS.httpBytes)
+    let json: unknown
+    try {
+      json = JSON.parse(raw.toString('utf8'))
+    } catch {
+      throw new HttpError(400, 'BAD_REQUEST')
+    }
+    const parsed = LiveRequestSchema.safeParse(json)
+    if (!parsed.success) throw new HttpError(400, 'BAD_REQUEST')
+    const ask = parsed.data
+    if (ask.image) {
+      const bytes = Buffer.from(ask.image.pngBase64, 'base64')
+      const size = readPngSize(bytes)
+      if (bytes.length > LIVE_LIMITS.pngBytes) throw new HttpError(413, 'CONTEXT_TOO_LARGE')
+      if (!size || size.width !== ask.image.width || size.height !== ask.image.height) throw new HttpError(400, 'BAD_REQUEST')
+    }
+    // Talking over the collaborator is normal: a new turn stops the one in progress.
+    liveAbort?.abort()
+    const controller = new AbortController()
+    liveAbort = controller
+    const started = Date.now()
+    let firstMs: number | null = null
+    const trace = (kind: TraceKind, text: string) => devTrace(ask.runId, kind, text)
+    devTrace(ask.runId, 'ask', `Live: ${ask.said || '(your turn)'}\n${ask.items.length} objects${ask.image ? ', with an image' : ''}.`)
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' })
+    res.flushHeaders()
+    const emit = (ev: LiveEvent) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(ev) + '\n') }
+    const onClose = () => { if (!res.writableFinished) controller.abort() }
+    res.on('close', onClose)
+    let replyText = ''
+    const parser = new OpParser(
+      (op) => {
+        firstMs ??= Date.now() - started
+        emit({ t: 'op', op })
+      },
+      (line, why) => trace('error', `Skipped a line (${why}): ${line.slice(0, 300)}`),
+    )
+    let code: ErrorCode | 'OK' = 'OK'
+    try {
+      let lastPart = 0
+      await live.turn(ask, controller.signal, (delta) => {
+        replyText += delta
+        parser.push(delta)
+        // A long stroke is shown while it is still being written, a few times a second.
+        const now = Date.now()
+        if (now - lastPart < 60) return
+        const stroke = parser.partial()
+        if (!stroke) return
+        lastPart = now
+        firstMs ??= now - started
+        emit({ t: 'part', stroke })
+      }, devOn ? trace : undefined)
+      parser.end()
+      emit({ t: 'done', ms: Date.now() - started, firstMs, ops: parser.count })
+    } catch (err) {
+      code = err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success ? err.code : 'PROVIDER'
+      // An interrupted reply ends mid-line: there is nothing whole left to read.
+      if (code !== 'CANCELLED') parser.end()
+      if (!(err instanceof BoardError)) trace('error', err instanceof Error ? (err.stack ?? err.message) : String(err))
+      emit({ t: 'error', code, message: ERROR_COPY[code] })
+    } finally {
+      res.off('close', onClose)
+      if (liveAbort === controller) liveAbort = null
+      if (replyText) trace('answer', replyText.slice(0, 8000))
+      const line = `[live] run=${ask.runId} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
+      log(line)
+      devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Live turn done in ${Date.now() - started} ms, first mark after ${firstMs ?? '-'} ms, ${parser.count} operations.` : `${code}: ${ERROR_COPY[code]}`)
+      res.end()
+    }
+  }
 
   async function handleAsk(req: IncomingMessage, res: ServerResponse): Promise<void> {
     stats.askCount++
@@ -640,6 +733,10 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
       return handleAsk(req, res)
     }
+    if (pathname === '/api/live') {
+      if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
+      return handleLive(req, res)
+    }
     if (devOn && pathname === '/api/dev/events' && req.method === 'GET') return handleDevEvents(req, res)
     if (hooksOn && pathname === '/api/test/fixture' && req.method === 'POST') return handleTestFixture(req, res)
     if (hooksOn && pathname === '/api/test/stats' && req.method === 'GET') return sendJson(res, 200, { ...stats })
@@ -672,6 +769,8 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
         server.once('error', reject)
         server.listen(port, HOST, () => {
           server.off('error', reject)
+          // Open the model connection now, so the first thing the person says is answered fast.
+          if (live && opts.live === undefined) void live.warm((kind, text) => devTrace(null, kind, text))
           const addr = server.address()
           const actual = typeof addr === 'object' && addr ? addr.port : port
           resolve({ port: actual, url: `http://${HOST}:${actual}` })
@@ -680,6 +779,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     },
     close() {
       return new Promise((resolve) => {
+        live?.close()
         server.close(() => resolve())
         server.closeAllConnections()
       })

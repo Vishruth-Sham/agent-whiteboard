@@ -15,25 +15,30 @@ export const LIVE_LIMITS = {
   pngBytes: 3 * 1024 * 1024,
 } as const
 
-const coord = z.number().finite().min(-50_000).max(50_000)
-const size = z.number().finite().gt(0).max(6000)
-const Color = z.enum(DRAW_COLORS)
+/** Numbers from the model are clamped into range rather than rejected: a slightly-off size should not cost the mark. */
+const within = (lo: number, hi: number) => z.number().finite().transform((v) => Math.min(hi, Math.max(lo, v)))
+const short = (max: number) => z.string().transform((t) => t.slice(0, max))
+const coord = within(-50_000, 50_000)
+const size = within(4, 6000)
+const stroke = within(0.5, 12)
+const Color = z.enum(DRAW_COLORS).optional().catch(undefined)
 /** A name the model gives a new object, or the ID of one already on the board. */
 const Ref = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 const End = z.union([Ref, z.tuple([coord, coord])])
 
 /** Objects are non-strict on purpose: an unknown extra key from the model is dropped, not fatal. */
 export const LiveOpSchema = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('say'), text: z.string().min(1).max(400) }),
+  z.object({ op: z.literal('say'), text: short(400).pipe(z.string().min(1)) }),
   z.object({ op: z.literal('frame'), w: size, h: size, x: coord.optional(), y: coord.optional() }),
-  z.object({ op: z.literal('box'), id: Ref.optional(), x: coord, y: coord, w: size, h: size, text: z.string().max(LIVE_LIMITS.textChars).optional(), shape: z.enum(['rect', 'ellipse']).optional(), color: Color.optional(), fill: Color.optional() }),
-  z.object({ op: z.literal('text'), id: Ref.optional(), x: coord, y: coord, text: z.string().min(1).max(LIVE_LIMITS.textChars), size: z.enum(['small', 'normal', 'large']).optional(), color: Color.optional(), math: z.boolean().optional(), w: z.number().finite().min(40).max(1600).optional() }),
-  z.object({ op: z.literal('arrow'), id: Ref.optional(), from: End, to: End, label: z.string().max(56).optional(), dashed: z.boolean().optional(), head: z.enum(['arrow', 'none']).optional(), color: Color.optional() }),
-  z.object({ op: z.literal('path'), id: Ref.optional(), points: z.array(coord).min(4).max(1200), smooth: z.boolean().optional(), closed: z.boolean().optional(), dashed: z.boolean().optional(), width: z.number().finite().min(0.5).max(12).optional(), color: Color.optional(), fill: Color.optional() }),
-  z.object({ op: z.literal('plot'), x: coord, y: coord, w: size, h: size, fn: z.string().min(1).max(200), xMin: z.number().finite(), xMax: z.number().finite(), yMin: z.number().finite().optional(), yMax: z.number().finite().optional(), xLabel: z.string().max(56).optional(), yLabel: z.string().max(56).optional(), color: Color.optional() }),
-  z.object({ op: z.literal('edit'), id: Ref, text: z.string().min(1).max(LIVE_LIMITS.textChars) }),
+  z.object({ op: z.literal('box'), id: Ref.optional(), x: coord, y: coord, w: size, h: size, text: short(LIVE_LIMITS.textChars).optional(), shape: z.enum(['rect', 'ellipse']).optional().catch(undefined), color: Color, fill: Color }),
+  z.object({ op: z.literal('text'), id: Ref.optional(), x: coord, y: coord, text: short(LIVE_LIMITS.textChars).pipe(z.string().min(1)), size: z.enum(['small', 'normal', 'large']).optional().catch(undefined), color: Color, math: z.boolean().optional(), w: within(24, 1600).optional() }),
+  z.object({ op: z.literal('arrow'), id: Ref.optional(), from: End, to: End, label: short(56).optional(), dashed: z.boolean().optional(), head: z.enum(['arrow', 'none']).optional().catch(undefined), color: Color }),
+  z.object({ op: z.literal('path'), id: Ref.optional(), points: z.array(coord).min(4).max(1200), smooth: z.boolean().optional(), closed: z.boolean().optional(), dashed: z.boolean().optional(), width: stroke.optional(), color: Color, fill: Color }),
+  z.object({ op: z.literal('svg'), id: Ref.optional(), d: z.string().min(3).max(8000), x: coord.optional(), y: coord.optional(), scale: within(0.01, 50).optional(), dashed: z.boolean().optional(), width: stroke.optional(), color: Color, fill: Color }),
+  z.object({ op: z.literal('plot'), x: coord, y: coord, w: size, h: size, fn: z.string().min(1).max(200), xMin: z.number().finite(), xMax: z.number().finite(), yMin: z.number().finite().optional(), yMax: z.number().finite().optional(), xLabel: short(56).optional(), yLabel: short(56).optional(), color: Color }),
+  z.object({ op: z.literal('edit'), id: Ref, text: short(LIVE_LIMITS.textChars).pipe(z.string().min(1)) }),
   z.object({ op: z.literal('move'), id: Ref, dx: coord, dy: coord }),
-  z.object({ op: z.literal('style'), id: Ref, color: Color.optional(), fill: Color.optional() }),
+  z.object({ op: z.literal('style'), id: Ref, color: Color, fill: Color }),
   z.object({ op: z.literal('delete'), id: Ref }),
 ])
 export type LiveOp = z.infer<typeof LiveOpSchema>
@@ -77,8 +82,12 @@ export type LiveRequest = z.infer<typeof LiveRequestSchema>
 /** One line of the /api/live response stream. */
 export type LiveEvent =
   | { t: 'op'; op: LiveOp }
+  /** A stroke still being written: what there is of it so far, so it can be drawn as it grows. */
+  | { t: 'part'; stroke: PartialStroke }
   | { t: 'done'; ms: number; firstMs: number | null; ops: number }
   | { t: 'error'; code: string; message: string }
+
+export type PartialStroke = { d: string; x: number; y: number; scale: number; color?: string; width?: number }
 
 /**
  * Splits streamed model text into operations. Tolerates code fences, blank lines, a JSON array
@@ -99,6 +108,22 @@ export class OpParser {
       this.buf = this.buf.slice(nl + 1)
       this.line(line)
     }
+  }
+  /** The svg stroke on the line still being received, if that is what it is. */
+  partial(): PartialStroke | null {
+    const b = this.buf
+    if (!/^\s*\[?\s*\{\s*"op"\s*:\s*"svg"/.test(b)) return null
+    const at = b.search(/"d"\s*:\s*"/)
+    if (at < 0) return null
+    const d = b.slice(b.indexOf('"', b.indexOf(':', at)) + 1).replace(/".*$/s, '')
+    if (d.length < 8) return null
+    const num = (key: string) => {
+      const m = new RegExp(`"${key}"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)`).exec(b)
+      return m ? Number(m[1]) : undefined
+    }
+    const color = /"color"\s*:\s*"([a-z]+)"/.exec(b)?.[1]
+    const width = num('width')
+    return { d, x: num('x') ?? 0, y: num('y') ?? 0, scale: num('scale') ?? 1, ...(color ? { color } : {}), ...(width ? { width } : {}) }
   }
   end(): void {
     const rest = this.buf

@@ -192,6 +192,42 @@ most. The SDK's init metadata is inspected on every call and the request fails c
 other than the internal structured-output tool is present. The only effect a model response can
 have is the insertion of validated board objects.
 
+### Live collaborator
+
+With `BOARD_PROVIDER=codex` the board's AI works like a second person at the board instead of a
+question box. Say something (hold M) or type it and press ⌘/Ctrl Enter, and it starts drawing
+within two to three seconds: its cursor moves, strokes grow on screen while the model is still
+writing them, text wipes in. Nothing waits for the end of the answer.
+
+![A stroke in progress](docs/screenshots/live-stroke-in-progress.png)
+
+- **It draws, not just boxes.** Besides boxes, text, arrows and plots it has a marker: `svg`
+  strokes with curves, so "draw a cat next to a tree", "sketch a neuron and label the parts" or
+  "circle the hidden layer in red" come out as sketches.
+- **It edits in place.** "Make the sun orange", "rename that", "move it down" change the existing
+  marks. It remembers the names of what it drew, and the conversation, across turns.
+- **Talk over it.** A new instruction takes over from the one in progress; what was drawn stays.
+  Escape stops it. One ⌘Z removes a whole turn.
+- **Speech stays speech.** Hold-M words go straight to the collaborator, with the pointer position
+  as "here", and are not typed onto the board. A short spoken reply ("No, 91 is 7 × 13.") shows as
+  a caption and is read aloud. A typed instruction that is only a command is removed once done.
+- **Pass the marker.** ⌘/Ctrl Enter with nothing typed means "your turn": it looks at what you
+  just drew or selected and continues.
+
+How it works: the bridge keeps one `codex app-server` process open with one conversation per
+board (`server/live.ts`), so there is no process start-up per ask and the model streams tokens.
+Its reply is JSON Lines, one drawing operation per line (`shared/live.ts`); `POST /api/live`
+validates and forwards each line the moment it completes, plus the unfinished stroke a few times
+a second. The page applies each operation as it arrives (`src/agent/live.ts`,
+`src/agent/liveOps.ts`). A bad line is skipped, never the whole turn. The board image is sent only
+when there is handwriting to read, because it is the slow part.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BOARD_LIVE` | on for Codex | `0` turns the live collaborator off and restores one-answer-at-a-time Ask. `1` with the Demo provider streams a scripted drawing. |
+| `BOARD_LIVE_MODEL` | `gpt-6.2-sol` | Model for live turns, independent of the Codex config. Time to first token on a warm session: `gpt-6-luna` about 1.0 s, `gpt-6.2-sol` about 1.4 s, `gpt-6.3-astra` about 2.4 s. Sol draws clearly better than Luna. |
+| `BOARD_LIVE_EFFORT` | `low` | Reasoning effort for live turns. |
+
 ## Privacy and data flow
 
 ```

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { previewRequest, refreshStatus } from './agent/run.ts'
+import { liveAsk } from './agent/live.ts'
 import { fitAll, saver } from './editor/actions.ts'
 import { onBlur, onKeyDown, onKeyUp } from './editor/keyboard.ts'
 import { getState, notify, setState, subscribe, useEditor } from './editor/store.ts'
@@ -10,7 +11,7 @@ import { getMeta, loadCurrent, setMeta } from './storage/db.ts'
 import { BoardView } from './ui/BoardView.tsx'
 import { Dialogs } from './ui/Dialogs.tsx'
 import { DevPanel, startDevCapture } from './ui/DevPanel.tsx'
-import { DocMenu, Hint, InvokePanel, Listening, NoticeBar, Toolbar, ZoomPanel } from './ui/Panels.tsx'
+import { DocMenu, Hint, InvokePanel, Listening, NoticeBar, Say, Toolbar, ZoomPanel } from './ui/Panels.tsx'
 
 async function boot(): Promise<void> {
   try {
@@ -40,6 +41,9 @@ export function App() {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
+    // The bridge may have restarted with new abilities (live drawing) while this page was in the background.
+    const onFocus = () => void refreshStatus()
+    window.addEventListener('focus', onFocus)
     const flush = () => { if (document.visibilityState === 'hidden') void saver.flush() }
     document.addEventListener('visibilitychange', flush)
     const offFonts = onFontsChanged(() => setState({ fontVersion: getFontVersion() }))
@@ -59,6 +63,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
+    window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', flush)
       document.fonts?.removeEventListener?.('loadingdone', bumpFonts)
       offFonts()
@@ -74,6 +79,7 @@ export function App() {
       <InvokePanel />
       <ZoomPanel />
       <Listening />
+      <Say />
       <NoticeBar />
       <Dialogs />
       <DevPanel />
@@ -83,4 +89,4 @@ export function App() {
 }
 
 // Read-only hooks for browser tests and debugging. No credentials or model output live here.
-;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }) }
+;(window as unknown as { __wb: unknown }).__wb = { getState, previewRequest, liveAsk, renderCrop: (ids: Id[], rect: Rect, annotate = true) => renderCrop(getState().board, ids, rect, { annotate }) }

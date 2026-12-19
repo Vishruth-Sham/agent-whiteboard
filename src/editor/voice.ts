@@ -4,6 +4,7 @@
  * with ⌘/Ctrl Enter. Uses the browser's Web Speech API.
  */
 import { invoke } from '../agent/run.ts'
+import { liveAsk } from '../agent/live.ts'
 import { toWorld } from '../board/geometry.ts'
 import { DEFAULT_TEXT_WIDTH, setDraft, startTextAt } from './actions.ts'
 import { getState, notify, setState, viewportWorld } from './store.ts'
@@ -112,6 +113,11 @@ export function stopListening(send = true): void {
 }
 
 export function askSpoken(text: string): void {
+  // With the live collaborator, speech is just speech: nothing is typed onto the board.
+  const st = getState().status
+  let consent = false
+  try { consent = localStorage.getItem('wb.liveConsent') === '1' } catch { /* storage may be unavailable */ }
+  if (st?.realtime && (st.mode !== 'live' || consent)) return void liveAsk({ said: text, voice: true })
   const board = document.querySelector('.board')
   startTextAt(placeFor(lastPointer, board ? board.getBoundingClientRect() : null))
   setDraft(text)

@@ -15,6 +15,7 @@ import { renderCrop } from '../render/crop.ts'
 import { drawingDrafts, draftsBounds, shiftDraft } from './drawing.ts'
 import { findPlacement, freeRegions, isFree, layoutProposal, linkArrow, placeAt } from './layout.ts'
 import { resolveFocus, type Focus } from './focus.ts'
+import { cancelLive, liveAsk, liveRunning } from './live.ts'
 import { buildRequest } from './snapshot.ts'
 
 type Active = { runId: Id; abort: AbortController; boardId: Id }
@@ -23,7 +24,7 @@ let presenceTimers: ReturnType<typeof setTimeout>[] = []
 const completed: Id[] = []
 const CONSENT_KEY = 'wb.liveConsent'
 
-export const isRunning = () => !!active
+export const isRunning = () => !!active || liveRunning()
 
 function clearPresenceTimers(): void {
   for (const t of presenceTimers) clearTimeout(t)
@@ -40,6 +41,7 @@ function finish(runId: Id, phase: 'done' | 'stopped' | 'idle'): void {
 
 /** Stop the active run. The provider call is aborted and nothing is committed. */
 export function cancelRun(reason = 'user'): void {
+  if (liveRunning()) cancelLive(reason)
   if (!active) return
   const { runId, abort } = active
   abort.abort()
@@ -232,7 +234,8 @@ export function isStale(captured: Board, live: Board, req: AskRequest, depends: 
 }
 
 export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> {
-  if (active) {
+  // The live collaborator can be talked over: a new ask takes over from the one in progress.
+  if (active && !liveRunning()) {
     setState({ announce: 'An answer is already in progress. Press Escape to stop.' })
     return
   }
@@ -245,8 +248,11 @@ export async function invoke(opts: { confirmed?: boolean } = {}): Promise<void> 
   const command = typed?.kind === 'text' ? parseCommand(typed.source) : null
   if (command) return runCommand(command, activeTextId)
   const s = getState()
-  if (!s.board.order.length) return fail('EMPTY_FOCUS')
+  if (!s.board.order.length) return fail('EMPTY_FOCUS', s.status?.realtime ? { text: 'Type what you want drawn, or hold M and say it.' } : {})
   const status = s.status ?? (await refreshStatus())
+  if (status?.realtime && (status.mode !== 'live' || opts.confirmed || localStorage.getItem(CONSENT_KEY) === '1')) {
+    return liveAsk({ said: typed?.kind === 'text' ? typed.source : '', saidItemId: typed?.kind === 'text' ? activeTextId : null })
+  }
   if (active) return
   if (!status) return fail('PROVIDER', { text: "Can't reach the local bridge. Start it with npm run dev, then retry." })
   if (status.mode === 'unavailable') return fail('NOT_CONFIGURED')

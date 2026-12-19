@@ -60,6 +60,14 @@ export type EditorState = {
   ready: boolean
   /** Hold-to-talk transcript so far; null when not listening. */
   listening: string | null
+  /** Marks the live collaborator is drawing right now: they animate in. Transient. */
+  drawIds: Id[]
+  /** The stroke the live collaborator is in the middle of: drawn as it grows, replaced by the real mark when whole. */
+  liveGhost: { lines: Point[][]; ink: string; width: number } | null
+  /** A short spoken aside from the live collaborator; null when silent. */
+  say: string | null
+  /** What hold-to-talk heard, shown briefly while the collaborator starts on it. */
+  heard: string | null
 }
 
 export const initialState = (): EditorState => ({
@@ -88,6 +96,10 @@ export const initialState = (): EditorState => ({
   announce: '',
   ready: false,
   listening: null,
+  drawIds: [],
+  liveGhost: null,
+  say: null,
+  heard: null,
 })
 
 let state = initialState()
