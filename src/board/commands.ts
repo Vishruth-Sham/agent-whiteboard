@@ -63,7 +63,7 @@ const PLACEHOLDER: Stamp = { actorId: HUMAN, revision: 0, action: 'create' }
 const BLANK: Attribution = { origin: PLACEHOLDER, lastAction: PLACEHOLDER, content: PLACEHOLDER, geometry: PLACEHOLDER, style: PLACEHOLDER }
 
 export const USER_INK = '#23282D'
-export const AGENT_INK = '#234D86'
+export const AGENT_INK = '#1971C2'
 export const userStyle = (): Style => ({ ink: USER_INK, strokeWidth: 2.2 })
 export const agentStyle = (): Style => ({ ink: AGENT_INK, strokeWidth: 1.8 })
 

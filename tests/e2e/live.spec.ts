@@ -74,7 +74,7 @@ test('L02 follow-ups reach earlier marks by the names the collaborator gave them
   const b = await board(page)
   const all = b.order.map((id) => b.items[id]!)
   const box = all.find((i) => i.kind === 'rect')!
-  expect(box.style.ink).toBe('#C0392B')
+  expect(box.style.ink).toBe('#E03131')
   expect(all.some((i) => i.kind === 'text' && i.source === 'Star')).toBe(true)
   const note = all.find((i) => i.kind === 'text' && i.source.startsWith('a note'))!
   const nb = await page.locator(`[data-item="${note.id}"]`).boundingBox()

@@ -4,7 +4,7 @@ import { freehandPath, seedOf, sketchArrow, sketchRect, straightCorners } from '
 describe('hand-drawn rendering', () => {
   it('draws the same wobble for the same item every time, and a different one for another', () => {
     const b = { x: 0, y: 0, w: 160, h: 60 }
-    const p = { stroke: '#234D86', width: 1.8 }
+    const p = { stroke: '#1971C2', width: 1.8 }
     expect(sketchRect('a', b, p)).toBe(sketchRect('a', b, p))
     expect(sketchRect('a', b, p)).not.toBe(sketchRect('b', b, p))
     expect(seedOf('x')).toBeGreaterThan(0)

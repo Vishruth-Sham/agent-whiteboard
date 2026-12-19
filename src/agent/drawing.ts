@@ -10,8 +10,9 @@ import { boundsOf, union, type Measurer } from '../board/geometry.ts'
 import { emptyBoard, newId, type Board, type Endpoint, type Id, type Point, type Rect } from '../board/types.ts'
 
 type Color = NonNullable<Extract<Shape, { type: 'rect' }>['color']>
-export const INK: Record<Color, string> = { blue: AGENT_INK, red: '#C0392B', green: '#2E7D4F', orange: '#C26A12', purple: '#6A3FB5', gray: '#6B7078', black: '#23282D' }
-export const FILL: Record<Color, string> = { blue: '#E3ECF8', red: '#FBE4E1', green: '#E1F3E8', orange: '#FDEBD5', purple: '#EEE6FA', gray: '#EEEEEC', black: '#DADAD6' }
+/** Open Color shades, as Excalidraw uses: saturated inks, and fills a step off white so text on them stays readable. */
+export const INK: Record<Color, string> = { blue: AGENT_INK, red: '#E03131', green: '#2F9E44', orange: '#E8590C', purple: '#7048E8', gray: '#868E96', black: '#1E1E1E' }
+export const FILL: Record<Color, string> = { blue: '#D0EBFF', red: '#FFE3E3', green: '#D3F9D8', orange: '#FFE8CC', purple: '#E5DBFF', gray: '#F1F3F5', black: '#DEE2E6' }
 const FONT = { small: 14, normal: 18, large: 26 } as const
 
 const style = (color: Color | undefined, width: number | undefined, fill?: Color) => ({

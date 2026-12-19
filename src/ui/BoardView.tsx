@@ -200,7 +200,7 @@ function AgentCursor() {
   const near = Math.hypot(humanPointer.x - (at.x + 60), humanPointer.y - (at.y + 24)) < 90
   return (
     <div className={`agent-cursor${p.phase === 'drawing' ? ' live' : ''}${p.phase === 'placing' ? ' mirror' : ''}${travel ? ' travel' : ''}${p.fading ? ' fading' : ''}${p.phase === 'waiting' ? ' waiting' : ''}`} style={{ transform: `translate(${at.x}px,${at.y}px)` }} aria-hidden="true" data-testid="agent-cursor" data-phase={p.phase}>
-      <svg width="18" height="20" viewBox="0 0 18 20"><path d="M2 2l5.2 15 2.3-6.2 6.3-2.1z" fill="#fff" stroke="#234D86" strokeWidth="1.8" strokeLinejoin="round" /></svg>
+      <svg width="18" height="20" viewBox="0 0 18 20"><path d="M2 2l5.2 15 2.3-6.2 6.3-2.1z" fill="#fff" stroke="#1971C2" strokeWidth="1.8" strokeLinejoin="round" /></svg>
       <span className={near ? 'flip' : ''}>{p.label}</span>
     </div>
   )

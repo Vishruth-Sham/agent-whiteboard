@@ -31,25 +31,41 @@ export const surface = (): string => (current === 'dark' ? SURFACE_DARK : SURFAC
 /** Strokes and text: light-board ink to dark-board ink. */
 const INK_DARK: Record<string, string> = {
   '#23282d': '#E6E4DE', // the person's pen, black
-  '#234d86': '#8EB6F4', // the collaborator's blue
-  '#c0392b': '#F08A7E',
-  '#2e7d4f': '#72D39C',
-  '#c26a12': '#F2A65A',
-  '#6a3fb5': '#BB9CF6',
-  '#6b7078': '#A4A9B1',
+  // The palette (Open Color, as Excalidraw), bright enough to sing on the dark board.
+  '#1971c2': '#74C0FC',
+  '#e03131': '#FF8787',
+  '#2f9e44': '#69DB7C',
+  '#e8590c': '#FFA94D',
+  '#7048e8': '#B197FC',
+  '#868e96': '#ADB5BD',
+  '#1e1e1e': '#F1F3F5',
+  // Boards drawn before the palette changed get the same bright shades.
+  '#234d86': '#74C0FC',
+  '#c0392b': '#FF8787',
+  '#2e7d4f': '#69DB7C',
+  '#c26a12': '#FFA94D',
+  '#6a3fb5': '#B197FC',
+  '#6b7078': '#ADB5BD',
   '#6b7280': '#8E949D', // table rules
   '#4a3312': '#F0D49A',
   '#b5532f': '#F09A76',
 }
-/** Fills: pale light-board tints to deep dark-board tints. */
+/** Fills: pale light-board tints to deep, saturated dark-board tints. */
 const FILL_DARK: Record<string, string> = {
-  '#e3ecf8': '#1D2B42',
-  '#fbe4e1': '#3B2220',
-  '#e1f3e8': '#1A3325',
-  '#fdebd5': '#3A2A16',
-  '#eee6fa': '#2B2340',
-  '#eeeeec': '#2C2E31',
-  '#dadad6': '#383A3E',
+  '#d0ebff': '#133E63',
+  '#ffe3e3': '#5C1F25',
+  '#d3f9d8': '#174A28',
+  '#ffe8cc': '#5A330C',
+  '#e5dbff': '#35246B',
+  '#f1f3f5': '#33373C',
+  '#dee2e6': '#2A2D31',
+  '#e3ecf8': '#133E63',
+  '#fbe4e1': '#5C1F25',
+  '#e1f3e8': '#174A28',
+  '#fdebd5': '#5A330C',
+  '#eee6fa': '#35246B',
+  '#eeeeec': '#33373C',
+  '#dadad6': '#2A2D31',
   '#fff2d6': '#372D17',
 }
 
