@@ -8,7 +8,7 @@
  * One turn is one undo step, even though it is committed mark by mark.
  */
 import { ApiErrorSchema, ERROR_COPY, type ErrorCode } from '../../shared/contracts.ts'
-import { LIVE_LIMITS, LiveOpSchema, LiveRequestSchema, type LiveEvent, type LiveItem, type LiveOp, type LiveRequest, type PartialStroke } from '../../shared/live.ts'
+import { COLLABORATORS, LIVE_LIMITS, LiveOpSchema, LiveRequestSchema, type Collaborator, type LiveEvent, type LiveItem, type LiveOp, type LiveRequest, type PartialStroke } from '../../shared/live.ts'
 import { partialPolylines } from '../../shared/svgPoints.ts'
 import { INK } from './drawing.ts'
 import { translateItem, type Change, type Tx } from '../board/commands.ts'
@@ -42,6 +42,17 @@ type Run = {
   firstAt: number | null
   /** The stroke now on screen as a growing ghost was already watched being drawn. */
   ghostShown: boolean
+}
+
+/** Which model holds the marker. Remembered in this browser. */
+export function getCollaborator(): Collaborator {
+  try {
+    const c = localStorage.getItem('wb.collaborator')
+    return (COLLABORATORS as readonly string[]).includes(c ?? '') ? (c as Collaborator) : 'codex'
+  } catch { return 'codex' }
+}
+export function setCollaborator(c: Collaborator): void {
+  try { localStorage.setItem('wb.collaborator', c) } catch { /* private mode */ }
 }
 
 let run: Run | null = null
@@ -133,6 +144,7 @@ async function buildRequest(r: Run, said: string, saidItemId: Id | null, at: Poi
     items: d.items,
     omitted: d.omitted,
     free: freeRegions(board, env.measurer, view, focus, { reserved: typing ? [typing] : [] }).slice(0, 6).map(roundRect),
+    ...(getCollaborator() === 'sonnet' ? { collaborator: 'sonnet' as const } : {}),
   }
   // Handwriting and sketches only exist as pixels. Typed boards skip the image: it is the slow part.
   if (d.humanInk) {
@@ -358,7 +370,7 @@ function fail(code: ErrorCode): void {
 export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voice?: boolean }): Promise<void> {
   if (run) cancelLive('replace')
   const s = getState()
-  const label = s.status?.providerLabel ?? 'AI'
+  const label = getCollaborator() === 'sonnet' ? 'Sonnet' : (s.status?.providerLabel ?? 'AI')
   let names = namesByBoard.get(s.board.id)
   if (!names) namesByBoard.set(s.board.id, (names = new Map()))
   const r: Run = {

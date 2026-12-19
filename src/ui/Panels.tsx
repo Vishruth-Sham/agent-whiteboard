@@ -1,6 +1,8 @@
 /** Floating controls. None of these is a surface for answers: answers only ever land on the board. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cancelRun, invoke, showResult } from '../agent/run.ts'
+import { getCollaborator, setCollaborator } from '../agent/live.ts'
+import type { Collaborator } from '../../shared/live.ts'
 import * as a from '../editor/actions.ts'
 import { notify, setState, useEditor, type NoticeAction, type Tool } from '../editor/store.ts'
 
@@ -47,6 +49,7 @@ export function InvokePanel() {
       <button className={`chip ${mode}`} onClick={() => setState({ dialog: 'settings' })} aria-label={`Provider: ${chip}. Open settings`} data-testid="provider-chip">
         {chip}
       </button>
+      {status?.realtime && <CollaboratorPicker />}
       {run.phase !== 'idle' && <span className="phase" role="status" data-testid="run-phase">{phaseText}</span>}
       {busy ? (
         <button className="btn stop" onClick={() => cancelRun()} aria-label="Stop (Escape)">Stop <kbd>Esc</kbd></button>
@@ -56,6 +59,17 @@ export function InvokePanel() {
         </button>
       )}
     </div>
+  )
+}
+
+/** Which model draws: Codex, or Sonnet through the Claude Code login. */
+function CollaboratorPicker() {
+  const [who, set] = useState<Collaborator>(getCollaborator)
+  return (
+    <select className="chip collaborator" aria-label="Collaborator" value={who} data-testid="collaborator" onChange={(e) => { const c = e.target.value as Collaborator; setCollaborator(c); set(c) }}>
+      <option value="codex">Codex</option>
+      <option value="sonnet">Sonnet</option>
+    </select>
   )
 }
 

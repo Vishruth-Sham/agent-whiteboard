@@ -29,6 +29,7 @@ import { CodexExecProvider } from './providers/codexExec.ts'
 import { InkError, runInk } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
 import { CodexLive, FixtureLive, type LiveEngine } from './live.ts'
+import { ClaudeLive } from './claudeLive.ts'
 import { LIVE_LIMITS, LiveRequestSchema, OpParser, type LiveEvent } from '../shared/live.ts'
 
 export const DEFAULT_PORT = 8787
@@ -412,6 +413,8 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     : provider instanceof FixtureProvider && env.BOARD_LIVE === '1' ? new FixtureLive()
     : null
   if (live) status = { ...status, realtime: true }
+  // Sonnet can take Codex's place for a turn when the person picks it (Claude Code login, no API key).
+  const sonnet = live instanceof CodexLive && env.BOARD_SONNET !== '0' ? new ClaudeLive(env) : null
 
   // ---- developer mode: ring buffer + server-sent events ----------------------
   const devOn = opts.dev ?? env.BOARD_DEV === '1'
@@ -497,7 +500,8 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     let code: ErrorCode | 'OK' = 'OK'
     try {
       let lastPart = 0
-      const tokens = await live.turn(ask, controller.signal, (delta) => {
+      const engine = ask.collaborator === 'sonnet' && sonnet ? sonnet : live
+      const tokens = await engine.turn(ask, controller.signal, (delta) => {
         replyText += delta
         parser.push(delta)
         // A long stroke is shown while it is still being written, a few times a second.
@@ -521,7 +525,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       res.off('close', onClose)
       if (liveAbort === controller) liveAbort = null
       if (replyText) trace('answer', replyText.slice(0, 8000))
-      const line = `[live] run=${ask.runId} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
+      const line = `[live] run=${ask.runId}${ask.collaborator === 'sonnet' ? ' model=sonnet' : ''} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
       log(line)
       devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Live turn done in ${Date.now() - started} ms, first mark after ${firstMs ?? '-'} ms, ${parser.count} operations.` : `${code}: ${ERROR_COPY[code]}`)
       res.end()
@@ -784,6 +788,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     close() {
       return new Promise((resolve) => {
         live?.close()
+        sonnet?.close()
         server.close(() => resolve())
         server.closeAllConnections()
       })

@@ -44,6 +44,10 @@ export const LiveOpSchema = z.discriminatedUnion('op', [
 ])
 export type LiveOp = z.infer<typeof LiveOpSchema>
 
+/** Which model holds the marker: Codex (the default) or Sonnet through the Claude Code login. */
+export const COLLABORATORS = ['codex', 'sonnet'] as const
+export type Collaborator = (typeof COLLABORATORS)[number]
+
 const LiveItemSchema = z.strictObject({
   id: IdSchema,
   kind: z.enum(['ink', 'rect', 'ellipse', 'text', 'arrow']),
@@ -79,6 +83,8 @@ export const LiveRequestSchema = z.strictObject({
   items: z.array(LiveItemSchema).max(LIVE_LIMITS.items),
   omitted: z.number().int().min(0),
   free: z.array(RectSchema).max(8),
+  /** Which model draws this turn. Omitted means Codex. */
+  collaborator: z.enum(COLLABORATORS).optional(),
   /** A render of the visible board, sent only when freehand ink needs to be seen. */
   image: z.strictObject({ worldBounds: RectSchema, width: z.number().int().min(1).max(1600), height: z.number().int().min(1).max(1600), pngBase64: z.string().regex(/^[A-Za-z0-9+/]+=*$/) }).optional(),
 })

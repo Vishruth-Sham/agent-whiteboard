@@ -20,6 +20,8 @@ const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16)
 const out = resolve(arg('out', join(import.meta.dirname, 'results', stamp)))
 const only = arg('only')?.split(','), cats = arg('cat')?.split(',')
 const record = process.argv.includes('--record')
+// --collaborator sonnet runs the cases on Sonnet instead of Codex.
+const collaborator = arg('collaborator')
 const cases = CASES.filter((c) => (!only || only.includes(c.id)) && (!cats || cats.includes(c.cat)))
 mkdirSync(out, { recursive: true })
 
@@ -27,8 +29,9 @@ const browser = await chromium.launch()
 const results = []
 for (const c of cases) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...(record ? { recordVideo: { dir: join(out, 'video', c.id), size: { width: 1440, height: 900 } } } : {}) })
-  await ctx.addInitScript(() => {
+  await ctx.addInitScript((who) => {
     try { localStorage.setItem('wb.liveConsent', '1') } catch { /* private mode */ }
+    if (who) try { localStorage.setItem('wb.collaborator', who) } catch { /* private mode */ }
     // Keep a copy of every live response stream, with arrival times.
     const real = window.fetch
     window.__turns = []
@@ -52,7 +55,7 @@ for (const c of cases) {
       })()
       return new Response(x, r)
     }
-  })
+  }, collaborator ?? null)
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 200)))

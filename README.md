@@ -126,6 +126,8 @@ depending on how much there is to draw.
 | `BOARD_LIVE` | on for Codex | `0` turns the live collaborator off and restores one-answer-at-a-time Ask. `1` with the Demo provider streams a scripted drawing. |
 | `BOARD_LIVE_MODEL` | `gpt-6.2-sol` | Model for live turns, independent of your Codex config. Time to first token on a warm session: `gpt-6-luna` about 1.0 s, `gpt-6.2-sol` about 1.4 s, `gpt-6.3-astra` about 2.4 s. Sol draws clearly better than Luna. |
 | `BOARD_LIVE_EFFORT` | `low` | Reasoning effort for live turns. |
+| `BOARD_CLAUDE_MODEL` | `claude-sonnet-5-5` | Model when you pick **Sonnet** in the picker next to Ask. It runs through the Agent SDK with your `claude` CLI login (run `claude` and `/login` once), no API key, no tools. Measured on 6 eval cases: first mark 1.9 to 7 s, whole turn 3 to 10 s. Stronger than Codex on diagrams and worked answers, weaker on sketches. `BOARD_SONNET=0` hides it. |
+| `BOARD_CLAUDE_EFFORT` | `low` | Reasoning effort for Sonnet turns. |
 | `CODEX_BIN` | ChatGPT app's CLI, else `codex` | Which Codex CLI to run. |
 | `BOARD_PORT` | `8787` | Loopback port for the bridge. |
 | `BOARD_DEV` | `1` under `npm run dev` | Developer panel traces. |
