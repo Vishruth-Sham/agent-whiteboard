@@ -30,7 +30,7 @@ import { InkError, runInk } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
 import { CodexLive, FixtureLive, type LiveEngine } from './live.ts'
 import { ClaudeLive } from './claudeLive.ts'
-import { LIVE_LIMITS, LiveRequestSchema, OpParser, type LiveEvent } from '../shared/live.ts'
+import { LIVE_LIMITS, LiveRequestSchema, OpParser, type Collaborator, type LiveEvent } from '../shared/live.ts'
 
 export const DEFAULT_PORT = 8787
 export const DEFAULT_TIMEOUT_MS = 75_000
@@ -447,6 +447,9 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
 
   // ---- live collaborator: a stream of drawing operations, one JSON line each ----
   let liveAbort: AbortController | null = null
+  /** Models that hit a usage limit, and until when they are skipped when a fallback is set. */
+  const limitedUntil = new Map<Collaborator, number>()
+  const LIMIT_BACKOFF_MS = 10 * 60_000
   async function handleLive(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isJson(req)) {
       req.resume()
@@ -500,8 +503,14 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     let code: ErrorCode | 'OK' = 'OK'
     try {
       let lastPart = 0
-      const engine = ask.collaborator === 'sonnet' && sonnet ? sonnet : live
-      const tokens = await engine.turn(ask, controller.signal, (delta) => {
+      const engines: Record<Collaborator, LiveEngine | null> = { codex: live, sonnet }
+      const first: Collaborator = ask.collaborator ?? 'codex'
+      const second = ask.fallback && ask.fallback !== first && engines[ask.fallback] ? ask.fallback : null
+      // A model that just hit its usage limit is skipped for a while instead of being asked again.
+      const skipFirst = second && (limitedUntil.get(first) ?? 0) > Date.now()
+      let who: Collaborator = skipFirst ? second : first
+      if (skipFirst) emit({ t: 'fallback', from: first, to: second, code: 'RATE_LIMIT' })
+      const runOne = (c: Collaborator) => (engines[c] ?? live).turn(ask, controller.signal, (delta) => {
         replyText += delta
         parser.push(delta)
         // A long stroke is shown while it is still being written, a few times a second.
@@ -513,6 +522,20 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
         firstMs ??= now - started
         emit({ t: 'part', stroke })
       }, devOn ? trace : undefined)
+      let tokens
+      try {
+        tokens = await runOne(who)
+      } catch (err) {
+        const c = err instanceof BoardError ? err.code : 'PROVIDER'
+        if (c === 'RATE_LIMIT') limitedUntil.set(who, Date.now() + LIMIT_BACKOFF_MS)
+        // Fall back only when nothing was drawn yet, so the two never draw over each other.
+        if (!second || who === second || c === 'CANCELLED' || parser.count > 0 || replyText.trim()) throw err
+        trace('error', `${who} failed (${c}); ${second} takes over.`)
+        emit({ t: 'fallback', from: who, to: second, code: c })
+        who = second
+        tokens = await runOne(who)
+      }
+      if (who === first) limitedUntil.delete(first)
       parser.end()
       emit({ t: 'done', ms: Date.now() - started, firstMs, ops: parser.count, skipped, ...(tokens ? { tokens } : {}) })
     } catch (err) {
@@ -525,7 +548,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       res.off('close', onClose)
       if (liveAbort === controller) liveAbort = null
       if (replyText) trace('answer', replyText.slice(0, 8000))
-      const line = `[live] run=${ask.runId}${ask.collaborator === 'sonnet' ? ' model=sonnet' : ''} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
+      const line = `[live] run=${ask.runId} model=${ask.collaborator ?? 'codex'}${ask.fallback ? `/${ask.fallback}` : ''} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
       log(line)
       devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Live turn done in ${Date.now() - started} ms, first mark after ${firstMs ?? '-'} ms, ${parser.count} operations.` : `${code}: ${ERROR_COPY[code]}`)
       res.end()

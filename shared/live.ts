@@ -85,6 +85,8 @@ export const LiveRequestSchema = z.strictObject({
   free: z.array(RectSchema).max(8),
   /** Which model draws this turn. Omitted means Codex. */
   collaborator: z.enum(COLLABORATORS).optional(),
+  /** Who takes over when the first one fails before drawing anything (limit, sign-in, error, timeout). */
+  fallback: z.enum(COLLABORATORS).optional(),
   /** A render of the visible board, sent only when freehand ink needs to be seen. */
   image: z.strictObject({ worldBounds: RectSchema, width: z.number().int().min(1).max(1600), height: z.number().int().min(1).max(1600), pngBase64: z.string().regex(/^[A-Za-z0-9+/]+=*$/) }).optional(),
 })
@@ -97,6 +99,8 @@ export type LiveEvent =
   | { t: 'part'; stroke: PartialStroke }
   | { t: 'done'; ms: number; firstMs: number | null; ops: number; skipped?: number; tokens?: LiveUsage }
   | { t: 'error'; code: string; message: string }
+  /** The chosen model failed before drawing anything; `to` is answering instead. */
+  | { t: 'fallback'; from: Collaborator; to: Collaborator; code: string }
 
 /** What the turn cost, as the provider counted it. `cached` is the part of `input` served from its prompt cache. */
 export type LiveUsage = { input: number; cached: number; output: number }

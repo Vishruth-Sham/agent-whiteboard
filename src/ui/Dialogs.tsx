@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AskRequest } from '../../shared/contracts.ts'
 import { ERROR_COPY, LIMITS } from '../../shared/contracts.ts'
 import { grantLiveConsent, previewRequest, refreshStatus } from '../agent/run.ts'
+import { COLLABORATOR_LABEL, getCollaborator, getFallback, setCollaborator, setFallback } from '../agent/live.ts'
+import { COLLABORATORS, type Collaborator } from '../../shared/live.ts'
 import * as a from '../editor/actions.ts'
 import { setState, useEditor } from '../editor/store.ts'
 
@@ -41,6 +43,7 @@ function Settings() {
         <textarea id="note" data-autofocus rows={3} maxLength={LIMITS.startingPointChars} value={note} placeholder="e.g. Comfortable with vectors, SQL and Python. Derive ML equations with small numbers." onChange={(e) => a.setNote(e.target.value)} />
         <div className="row"><span className="muted">{note.length}/{LIMITS.startingPointChars}</span>{note && <button className="link" onClick={() => a.setNote('')}>Remove note</button>}</div>
       </section>
+      {status?.realtime && <ModelSettings />}
       <section>
         <strong>Provider</strong>
         <p data-testid="provider-detail">
@@ -54,6 +57,32 @@ function Settings() {
         <p className="muted">{PRIVACY}</p>
       </section>
     </Dialog>
+  )
+}
+
+/** Which model draws, and who takes over when it errors or hits its usage limit before drawing. */
+function ModelSettings() {
+  const [main, setMain] = useState<Collaborator>(getCollaborator)
+  const [backup, setBackup] = useState<Collaborator | 'none'>(getFallback)
+  const pickMain = (c: Collaborator) => {
+    setCollaborator(c)
+    setMain(c)
+    if (backup === c) { const other = COLLABORATORS.find((x) => x !== c)!; setFallback(other); setBackup(other) }
+  }
+  return (
+    <section>
+      <strong>Models</strong>
+      <p className="muted">The main model draws. If it fails or hits its usage limit before drawing anything, the backup takes the same turn, and a model at its limit is skipped for 10 minutes.</p>
+      <div className="row">
+        <label>Main <select aria-label="Main model" data-testid="main-model" value={main} onChange={(e) => pickMain(e.target.value as Collaborator)}>
+          {COLLABORATORS.map((c) => <option key={c} value={c}>{COLLABORATOR_LABEL[c]}</option>)}
+        </select></label>
+        <label>Backup <select aria-label="Backup model" data-testid="backup-model" value={backup === main ? 'none' : backup} onChange={(e) => { const c = e.target.value as Collaborator | 'none'; setFallback(c); setBackup(c) }}>
+          {COLLABORATORS.filter((c) => c !== main).map((c) => <option key={c} value={c}>{COLLABORATOR_LABEL[c]}</option>)}
+          <option value="none">None</option>
+        </select></label>
+      </div>
+    </section>
   )
 }
 

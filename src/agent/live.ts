@@ -53,7 +53,21 @@ export function getCollaborator(): Collaborator {
 }
 export function setCollaborator(c: Collaborator): void {
   try { localStorage.setItem('wb.collaborator', c) } catch { /* private mode */ }
+  window.dispatchEvent(new Event('wb-collaborator'))
 }
+/** Who takes over when the collaborator fails or hits its limit before drawing. 'none' turns it off. */
+export function getFallback(): Collaborator | 'none' {
+  try {
+    const c = localStorage.getItem('wb.fallback')
+    if (c === 'none') return 'none'
+    if ((COLLABORATORS as readonly string[]).includes(c ?? '')) return c as Collaborator
+  } catch { /* private mode */ }
+  return getCollaborator() === 'codex' ? 'sonnet' : 'codex'
+}
+export function setFallback(c: Collaborator | 'none'): void {
+  try { localStorage.setItem('wb.fallback', c) } catch { /* private mode */ }
+}
+export const COLLABORATOR_LABEL: Record<Collaborator, string> = { codex: 'Codex', sonnet: 'Sonnet' }
 
 let run: Run | null = null
 /** Names the collaborator gave its marks, per board, so "make box a red" works turns later. */
@@ -145,6 +159,7 @@ async function buildRequest(r: Run, said: string, saidItemId: Id | null, at: Poi
     omitted: d.omitted,
     free: freeRegions(board, env.measurer, view, focus, { reserved: typing ? [typing] : [] }).slice(0, 6).map(roundRect),
     ...(getCollaborator() === 'sonnet' ? { collaborator: 'sonnet' as const } : {}),
+    ...(getFallback() !== 'none' && getFallback() !== getCollaborator() ? { fallback: getFallback() as Collaborator } : {}),
   }
   // Handwriting and sketches only exist as pixels. Typed boards skip the image: it is the slow part.
   if (d.humanInk) {
@@ -425,6 +440,10 @@ export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voic
       }
       else if (ev.t === 'part') showPartial(r, ev.stroke)
       else if (ev.t === 'error') failed = ev.code as ErrorCode
+      else if (ev.t === 'fallback') {
+        r.label = COLLABORATOR_LABEL[ev.to]
+        notify({ tone: 'info', text: `${COLLABORATOR_LABEL[ev.from]} ${ev.code === 'RATE_LIMIT' ? 'is at its usage limit' : "didn't answer"}, so ${r.label} is drawing instead.`, actions: ['dismiss'] })
+      }
     }
     for (;;) {
       const { done, value } = await reader.read().catch(() => ({ done: true as const, value: undefined }))

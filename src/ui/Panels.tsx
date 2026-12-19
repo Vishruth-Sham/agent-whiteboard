@@ -66,6 +66,11 @@ export function InvokePanel() {
 /** Which model draws: Codex, or Sonnet through the Claude Code login. */
 function CollaboratorPicker() {
   const [who, set] = useState<Collaborator>(getCollaborator)
+  useEffect(() => {
+    const sync = () => set(getCollaborator())
+    window.addEventListener('wb-collaborator', sync)
+    return () => window.removeEventListener('wb-collaborator', sync)
+  }, [])
   return (
     <select className="chip collaborator" aria-label="Collaborator" value={who} data-testid="collaborator" onChange={(e) => { const c = e.target.value as Collaborator; setCollaborator(c); set(c) }}>
       <option value="codex">Codex</option>
