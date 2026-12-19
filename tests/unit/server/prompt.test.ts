@@ -24,7 +24,7 @@ describe('system prompt', () => {
   it('carries the schema derived from the validator', () => {
     expect(PROPOSAL_JSON_SCHEMA.type).toBe('object')
     expect(PROPOSAL_JSON_SCHEMA.additionalProperties).toBe(false)
-    expect(Object.keys(PROPOSAL_JSON_SCHEMA.properties as object).sort()).toEqual(['anchorId', 'blocks', 'intent', 'links', 'protocol', 'side'])
+    expect(Object.keys(PROPOSAL_JSON_SCHEMA.properties as object).sort()).toEqual(['anchorId', 'at', 'blocks', 'drawing', 'edits', 'intent', 'links', 'program', 'protocol', 'side'])
     expect(SYSTEM_PROMPT).toContain(JSON.stringify(PROPOSAL_JSON_SCHEMA))
   })
 

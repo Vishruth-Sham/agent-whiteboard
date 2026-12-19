@@ -23,14 +23,15 @@ function vectorMarkup(it: Item, board: Board): string {
   return s
 }
 
-const Vector = memo(function Vector({ markup }: { markup: string }) {
-  return <g dangerouslySetInnerHTML={{ __html: markup }} />
+// A mark the live collaborator is drawing right now strokes itself in: pathLength lets one CSS rule animate any shape.
+const Vector = memo(function Vector({ markup, fresh }: { markup: string; fresh?: boolean }) {
+  return <g className={fresh ? 'draw-in' : undefined} dangerouslySetInnerHTML={{ __html: fresh ? markup.replace(/<(path|rect|ellipse) /g, '<$1 pathLength="1" ') : markup }} />
 })
 
-const TextNode = memo(function TextNode({ it, x }: { it: TextItem; x: number; v: number }) {
+const TextNode = memo(function TextNode({ it, x, fresh }: { it: TextItem; x: number; v: number; fresh?: boolean }) {
   return (
     <div
-      className={textClass(it)}
+      className={fresh ? `${textClass(it)} write-in` : textClass(it)}
       data-role={it.role}
       data-item={it.id}
       style={{ left: x, top: it.at.y, fontSize: it.fontSize, maxWidth: it.width, color: it.style.ink, background: it.style.fill }}
@@ -196,7 +197,7 @@ function AgentCursor() {
   if (at.x < -20 || at.y < -20 || at.x > vp.w + 20 || at.y > vp.h + 20) return null
   const near = Math.hypot(humanPointer.x - (at.x + 60), humanPointer.y - (at.y + 24)) < 90
   return (
-    <div className={`agent-cursor${p.phase === 'placing' ? ' mirror' : ''}${travel ? ' travel' : ''}${p.fading ? ' fading' : ''}${p.phase === 'waiting' ? ' waiting' : ''}`} style={{ transform: `translate(${at.x}px,${at.y}px)` }} aria-hidden="true" data-testid="agent-cursor" data-phase={p.phase}>
+    <div className={`agent-cursor${p.phase === 'drawing' ? ' live' : ''}${p.phase === 'placing' ? ' mirror' : ''}${travel ? ' travel' : ''}${p.fading ? ' fading' : ''}${p.phase === 'waiting' ? ' waiting' : ''}`} style={{ transform: `translate(${at.x}px,${at.y}px)` }} aria-hidden="true" data-testid="agent-cursor" data-phase={p.phase}>
       <svg width="18" height="20" viewBox="0 0 18 20"><path d="M2 2l5.2 15 2.3-6.2 6.3-2.1z" fill="#fff" stroke="#234D86" strokeWidth="1.8" strokeLinejoin="round" /></svg>
       <span className={near ? 'flip' : ''}>{p.label}</span>
     </div>
@@ -230,6 +231,8 @@ export function BoardView() {
   const editing = useEditor((s) => s.editing)
   const fontVersion = useEditor((s) => s.fontVersion)
   const running = useEditor((s) => s.run.phase !== 'idle')
+  const drawIds = useEditor((s) => s.drawIds)
+  const liveGhost = useEditor((s) => s.liveGhost)
   const board = useMemo(() => withPreview(board0, preview), [board0, preview])
 
   useEffect(() => {
@@ -293,6 +296,7 @@ export function BoardView() {
     const a = { id: 'ghost', kind: 'arrow' as const, from: preview.from, to: preview.to, bends: [], style: { ink: '#23282D', strokeWidth: 2.2 } }
     ghost = arrowSvg(a as never, arrowPoints(a as never, board, env.measurer))
   }
+  if (liveGhost) for (const line of liveGhost.lines) if (line.length) ghost += `<path d="${inkPath(line)}" fill="none" stroke="${liveGhost.ink}" stroke-width="${liveGhost.width}" stroke-linecap="round" stroke-linejoin="round"/>`
   const grid = 24 * cam.zoom
   const cursor = space ? 'grab' : tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair'
   return (
@@ -306,11 +310,11 @@ export function BoardView() {
     >
       <div className="world" style={{ transform: `translate(${cam.pan.x}px,${cam.pan.y}px) scale(${cam.zoom})` }}>
         <svg className="vectors" width="1" height="1">
-          {vectors.map((v) => <Vector key={v.id} markup={v.markup} />)}
+          {vectors.map((v) => <Vector key={v.id} markup={v.markup} fresh={drawIds.includes(v.id)} />)}
           {ghost && <g dangerouslySetInnerHTML={{ __html: ghost }} />}
         </svg>
         <div className="texts">
-          {texts.map(({ it, x }) => <TextNode key={it.id} it={it} x={x} v={fontVersion} />)}
+          {texts.map(({ it, x }) => <TextNode key={it.id} it={it} x={x} v={fontVersion} fresh={drawIds.includes(it.id)} />)}
           {labels.map((l) => <div key={l.id} className="wb-label" style={{ left: l.r.x, top: l.r.y, color: l.ink }}>{l.text}</div>)}
         </div>
         {editing && <TextEditor key={editing.id} />}

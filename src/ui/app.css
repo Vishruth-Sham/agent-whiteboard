@@ -71,6 +71,12 @@ button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px so
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 
 .hint{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);color:#A3A49E;font-size:17px;pointer-events:none;white-space:nowrap}
+.listening{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);z-index:13;display:flex;align-items:center;gap:10px;max-width:min(680px,calc(100vw - 140px));
+  background:var(--ink);color:#fff;padding:9px 14px;border-radius:999px;box-shadow:0 6px 20px rgba(35,40,45,.2);font-size:15px}
+.listening-dot{flex:none;width:10px;height:10px;border-radius:50%;background:#E5484D;animation:listen-pulse 1s ease-in-out infinite}
+.listening-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes listen-pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.listening-dot{animation:none}}
 .notice{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:10px;max-width:min(680px,calc(100vw - 140px));
   background:var(--ink);color:#fff;padding:8px 8px 8px 14px;border-radius:10px;box-shadow:0 6px 20px rgba(35,40,45,.2)}
 .notice.error{background:#5C2413}
@@ -107,3 +113,42 @@ button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px so
 .objlist button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer}
 .objlist button:hover{background:#F1F0EA}
 @media (prefers-reduced-motion:reduce){.agent-cursor,.agent-cursor.travel{transition:none}.agent-cursor.waiting span,.chrome .flash{animation:none}}
+
+/* developer panel */
+.dev-toggle{position:absolute;left:12px;bottom:12px;z-index:11;height:30px;min-width:38px;padding:0 8px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--muted);
+  font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer}
+.dev-toggle:hover{color:var(--ink)}
+.dev-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;border-radius:8px;background:#C2410C;color:#fff;font-size:10px;line-height:16px;padding:0 4px}
+.dev-panel{position:absolute;top:0;right:0;bottom:0;width:min(440px,42vw);z-index:14;display:flex;flex-direction:column;background:#121212;color:#E8E8E3;
+  border-left:1px solid #2A2A2A;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+.dev-panel header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #2A2A2A}
+.dev-panel header strong{font-size:13px}
+.dev-panel header button{margin-left:auto;background:none;border:1px solid #3A3A3A;color:#E8E8E3;border-radius:6px;padding:2px 8px;cursor:pointer;font:inherit}
+.dev-panel header button+button{margin-left:0}
+.dev-conn{font-size:11px;color:#9A9A94}
+.dev-conn.on::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#2BB673;margin-right:5px}
+.dev-note{color:#9A9A94;margin:10px 12px}
+.dev-list{flex:1;overflow:auto;padding:6px 0}
+.dev-entry{padding:6px 12px;border-left:3px solid transparent}
+.dev-entry.error{border-left-color:#E5484D;background:#1E1414}
+.dev-entry.thinking{border-left-color:#8B8BF7}
+.dev-entry.answer{border-left-color:#D9F26B}
+.dev-entry.ask{border-left-color:#3B3BF5}
+.dev-entry.tool{border-left-color:#E0A33A}
+.dev-meta{display:flex;gap:10px;color:#8A8A84;font-size:11px}
+.dev-kind{font-weight:700;color:#E8E8E3}
+.dev-entry pre{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.dev-entry.thinking pre{color:#C9C9F5}
+
+/* live collaborator: marks stroke themselves in, text wipes in, the cursor glides between them */
+.agent-cursor.live{transition:transform .16s ease-out,opacity .35s}
+.draw-in path,.draw-in rect,.draw-in ellipse{stroke-dasharray:1 1;stroke-dashoffset:1;animation:draw-in .5s ease-out forwards,fill-in .5s ease-out}
+@keyframes draw-in{to{stroke-dashoffset:0}}
+@keyframes fill-in{from{fill-opacity:0}60%{fill-opacity:0}to{fill-opacity:1}}
+.write-in{animation:write-in .45s ease-out}
+@keyframes write-in{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.listening.say{white-space:normal}
+.listening.say .say-who{flex:none;font-weight:700;font-size:12px;letter-spacing:.02em;opacity:.7}
+.listening.say .say-text{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.listening.say.heard{opacity:.75}
+@media (prefers-reduced-motion:reduce){.agent-cursor.live{transition:none}.draw-in path,.draw-in rect,.draw-in ellipse,.write-in{animation:none;stroke-dasharray:none}}

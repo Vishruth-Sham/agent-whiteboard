@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   AskRequestSchema,
   BoardError,
+  type TraceEvent,
+  type TraceKind,
   ERROR_COPY,
   ErrorCodeSchema,
   LIMITS,
@@ -23,10 +25,15 @@ import {
   type Status,
 } from '../shared/contracts.ts'
 import { ClaudeAgentProvider, isLiveConfigured, type Env } from './providers/claudeAgent.ts'
+import { CodexExecProvider } from './providers/codexExec.ts'
+import { InkError, runInk } from './inkProgram.ts'
 import { FixtureProvider, fixtureControl, resetFixtureControl } from './providers/fixture.ts'
+import { CodexLive, FixtureLive, type LiveEngine } from './live.ts'
+import { LIVE_LIMITS, LiveRequestSchema, OpParser, type LiveEvent } from '../shared/live.ts'
 
 export const DEFAULT_PORT = 8787
 export const DEFAULT_TIMEOUT_MS = 75_000
+const DEV_LOG_SIZE = 300
 const RUN_ID_CACHE = 200
 const HOST = '127.0.0.1'
 
@@ -52,6 +59,9 @@ export type Mode = Status['mode']
 export type Selection = { provider: BoardProvider | null; status: Status }
 
 /** Choose the provider from the server environment. Live never falls back to the fixture. */
+const hasProgram = (p: unknown): boolean =>
+  typeof p === 'object' && p !== null && typeof (p as { program?: unknown }).program === 'string' && !!(p as { program: string }).program.trim()
+
 export function selectProvider(env: Env = process.env): Selection {
   const which = (env.BOARD_PROVIDER ?? 'fixture').trim().toLowerCase() || 'fixture'
   if (which === 'fixture') {
@@ -95,6 +105,20 @@ export function selectProvider(env: Env = process.env): Selection {
       },
     }
   }
+  if (which === 'codex') {
+    const provider = new CodexExecProvider({ env })
+    return {
+      provider,
+      status: {
+        protocol: PROTOCOL,
+        mode: 'live',
+        providerLabel: provider.label,
+        providerName: provider.name,
+        configured: true,
+        detail: 'Asking sends the focused part of the board to Codex, using the Codex CLI login.',
+      },
+    }
+  }
   return {
     provider: null,
     status: {
@@ -103,7 +127,7 @@ export function selectProvider(env: Env = process.env): Selection {
       providerLabel: 'AI',
       providerName: 'Unknown provider',
       configured: false,
-      detail: 'BOARD_PROVIDER must be "fixture" or "claude".',
+      detail: 'BOARD_PROVIDER must be "fixture", "claude" or "codex".',
     },
   }
 }
@@ -119,8 +143,12 @@ export type ServerOptions = {
   serveDist?: string | false
   /** Enable /api/test/* (only honoured for the fixture provider). */
   testHooks?: boolean
+  /** Developer mode: stream provider traces and full error detail at /api/dev/events. Default: BOARD_DEV=1. */
+  dev?: boolean
   /** Safe one-line diagnostics. Default console.log. */
   log?: (line: string) => void
+  /** Live collaborator engine. Omit to pick one from the provider: Codex streams live, the demo only with BOARD_LIVE=1. `null` turns it off. */
+  live?: LiveEngine | null
 }
 
 export type BoardServer = {
@@ -377,8 +405,128 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     (opts.testHooks ?? env.BOARD_TEST_HOOKS === '1') && provider instanceof FixtureProvider && status.mode === 'demo'
 
   const stats = { askCount: 0, providerCalls: 0 }
+  const live: LiveEngine | null =
+    opts.live !== undefined ? opts.live
+    : env.BOARD_LIVE === '0' || !provider || opts.provider !== undefined ? null
+    : provider instanceof CodexExecProvider ? new CodexLive(env)
+    : provider instanceof FixtureProvider && env.BOARD_LIVE === '1' ? new FixtureLive()
+    : null
+  if (live) status = { ...status, realtime: true }
+
+  // ---- developer mode: ring buffer + server-sent events ----------------------
+  const devOn = opts.dev ?? env.BOARD_DEV === '1'
+  const devLog: TraceEvent[] = []
+  const devClients = new Set<ServerResponse>()
+  let devSeq = 0
+  function devTrace(runId: string | null, kind: TraceKind, text: string): void {
+    if (!devOn) return
+    const ev: TraceEvent = { seq: ++devSeq, t: Date.now(), runId, kind, text: text.slice(0, 20_000) }
+    devLog.push(ev)
+    if (devLog.length > DEV_LOG_SIZE) devLog.shift()
+    const frame = `data: ${JSON.stringify(ev)}\n\n`
+    for (const c of devClients) c.write(frame)
+  }
+  function handleDevEvents(req: IncomingMessage, res: ServerResponse): void {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' })
+    res.write(`retry: 2000\n\n`)
+    for (const ev of devLog) res.write(`data: ${JSON.stringify(ev)}\n\n`)
+    devClients.add(res)
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000)
+    req.on('close', () => {
+      clearInterval(ping)
+      devClients.delete(res)
+    })
+  }
+  devTrace(null, 'info', `Server started. Provider: ${status.providerName} (${status.mode}).`)
+
   const recentRunIds = new Set<string>()
   let active = false
+
+  // ---- live collaborator: a stream of drawing operations, one JSON line each ----
+  let liveAbort: AbortController | null = null
+  async function handleLive(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!isJson(req)) {
+      req.resume()
+      return sendError(res, 'BAD_REQUEST')
+    }
+    if (!live) {
+      req.resume()
+      return sendError(res, 'NOT_CONFIGURED')
+    }
+    const raw = await readBody(req, LIMITS.httpBytes)
+    let json: unknown
+    try {
+      json = JSON.parse(raw.toString('utf8'))
+    } catch {
+      throw new HttpError(400, 'BAD_REQUEST')
+    }
+    const parsed = LiveRequestSchema.safeParse(json)
+    if (!parsed.success) throw new HttpError(400, 'BAD_REQUEST')
+    const ask = parsed.data
+    if (ask.image) {
+      const bytes = Buffer.from(ask.image.pngBase64, 'base64')
+      const size = readPngSize(bytes)
+      if (bytes.length > LIVE_LIMITS.pngBytes) throw new HttpError(413, 'CONTEXT_TOO_LARGE')
+      if (!size || size.width !== ask.image.width || size.height !== ask.image.height) throw new HttpError(400, 'BAD_REQUEST')
+    }
+    // Talking over the collaborator is normal: a new turn stops the one in progress.
+    liveAbort?.abort()
+    const controller = new AbortController()
+    liveAbort = controller
+    const started = Date.now()
+    let firstMs: number | null = null
+    const trace = (kind: TraceKind, text: string) => devTrace(ask.runId, kind, text)
+    devTrace(ask.runId, 'ask', `Live: ${ask.said || '(your turn)'}\n${ask.items.length} objects${ask.image ? ', with an image' : ''}.`)
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' })
+    res.flushHeaders()
+    const emit = (ev: LiveEvent) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(ev) + '\n') }
+    const onClose = () => { if (!res.writableFinished) controller.abort() }
+    res.on('close', onClose)
+    let replyText = ''
+    let skipped = 0
+    const parser = new OpParser(
+      (op) => {
+        firstMs ??= Date.now() - started
+        emit({ t: 'op', op })
+      },
+      (line, why) => {
+        skipped++
+        trace('error', `Skipped a line (${why}): ${line.slice(0, 300)}`)
+      },
+    )
+    let code: ErrorCode | 'OK' = 'OK'
+    try {
+      let lastPart = 0
+      const tokens = await live.turn(ask, controller.signal, (delta) => {
+        replyText += delta
+        parser.push(delta)
+        // A long stroke is shown while it is still being written, a few times a second.
+        const now = Date.now()
+        if (now - lastPart < 60) return
+        const stroke = parser.partial()
+        if (!stroke) return
+        lastPart = now
+        firstMs ??= now - started
+        emit({ t: 'part', stroke })
+      }, devOn ? trace : undefined)
+      parser.end()
+      emit({ t: 'done', ms: Date.now() - started, firstMs, ops: parser.count, skipped, ...(tokens ? { tokens } : {}) })
+    } catch (err) {
+      code = err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success ? err.code : 'PROVIDER'
+      // An interrupted reply ends mid-line: there is nothing whole left to read.
+      if (code !== 'CANCELLED') parser.end()
+      if (!(err instanceof BoardError)) trace('error', err instanceof Error ? (err.stack ?? err.message) : String(err))
+      emit({ t: 'error', code, message: ERROR_COPY[code] })
+    } finally {
+      res.off('close', onClose)
+      if (liveAbort === controller) liveAbort = null
+      if (replyText) trace('answer', replyText.slice(0, 8000))
+      const line = `[live] run=${ask.runId} status=${code} ms=${Date.now() - started} first=${firstMs ?? '-'} ops=${parser.count} objects=${ask.items.length}${ask.image ? ' image=1' : ''}`
+      log(line)
+      devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Live turn done in ${Date.now() - started} ms, first mark after ${firstMs ?? '-'} ms, ${parser.count} operations.` : `${code}: ${ERROR_COPY[code]}`)
+      res.end()
+    }
+  }
 
   async function handleAsk(req: IncomingMessage, res: ServerResponse): Promise<void> {
     stats.askCount++
@@ -434,10 +582,17 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     }
     res.on('close', onClose)
 
-    const finish = (code: ErrorCode | 'OK', extra = '') =>
-      log(
-        `[ask] run=${ask.runId} status=${code} ms=${Date.now() - started} bytes=${raw.length} png=${pngBytes} objects=${ask.objects.length} crops=${ask.crops.length}${extra}`,
-      )
+    const finish = (code: ErrorCode | 'OK', extra = '') => {
+      const line = `[ask] run=${ask.runId} status=${code} ms=${Date.now() - started} bytes=${raw.length} png=${pngBytes} objects=${ask.objects.length} crops=${ask.crops.length}${extra}`
+      log(line)
+      devTrace(ask.runId, code === 'OK' ? 'info' : 'error', code === 'OK' ? `Done in ${Date.now() - started} ms.${extra}` : `${code}: ${ERROR_COPY[code]}${extra}`)
+    }
+    const focusText = ask.objects
+      .filter((o) => ask.focus.primaryIds.includes(o.id))
+      .map((o) => o.source ?? `(${o.kind})`)
+      .join(' | ')
+    devTrace(ask.runId, 'ask', `Asked ${status.providerLabel}: ${focusText || '(drawing only)'}\n${ask.objects.length} objects, ${ask.crops.length} image(s), ${pngBytes} bytes of PNG.`)
+    const trace = (kind: TraceKind, text: string) => devTrace(ask.runId, kind, text)
 
     try {
       stats.providerCalls++
@@ -445,10 +600,50 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       const aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(new BoardError('CANCELLED')), { once: true })
       })
-      const pending = provider.propose(ask, controller.signal)
-      pending.catch(() => {})
       aborted.catch(() => {})
-      const rawProposal = await Promise.race([pending, aborted])
+      const proposeOnce = (input: AskRequest) => {
+        const pending = provider.propose(input, controller.signal, devOn ? trace : undefined)
+        pending.catch(() => {})
+        return Promise.race([pending, aborted])
+      }
+      let rawProposal = await proposeOnce(ask)
+      // An Ink program runs here and becomes an ordinary drawing. A program that fails, or whose
+      // picture has obvious layout mistakes (overlapping labels or boxes), gets one revision round
+      // with the problems listed, the way a person would look at it and fix it.
+      let revised = false
+      let fallback: { proposal: unknown; issues: number } | null = null
+      while (hasProgram(rawProposal)) {
+        const program = (rawProposal as { program: string }).program
+        let repair: string
+        try {
+          const { drawing, issues } = await runInk(program)
+          trace('tool', `Ran Ink program (${program.length} chars) → ${drawing.shapes.length} shapes${issues.length ? `, ${issues.length} layout problem(s):\n- ${issues.join('\n- ')}` : ''}`)
+          const { program: _p, ...rest } = rawProposal as Record<string, unknown>
+          void _p
+          const converted = { ...rest, drawing } as unknown as typeof rawProposal
+          if (!issues.length) { rawProposal = converted; break }
+          if (fallback && fallback.issues <= issues.length) { rawProposal = fallback.proposal as typeof rawProposal; break }
+          if (revised) { rawProposal = converted; break }
+          fallback = { proposal: converted, issues: issues.length }
+          repair = `Your previous answer's Ink program ran, but its picture has layout problems (coordinates are the program's own, x y width×height):\n- ${issues.join('\n- ')}\nMove or resize things so nothing overlaps, keeping the same content. Here is the program:\n${program.slice(0, 4000)}`
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          trace('error', `Ink program failed: ${msg}\n${program}`)
+          if (fallback) { rawProposal = fallback.proposal as typeof rawProposal; break }
+          if (revised || !(err instanceof InkError)) throw new BoardError('INVALID_PROPOSAL')
+          repair = `Your previous answer's Ink program failed with: ${msg}. Here it is:\n${program.slice(0, 4000)}`
+        }
+        if (clientGone || timedOut) break
+        revised = true
+        stats.providerCalls++
+        trace('info', 'Asking for a revised program.')
+        try {
+          rawProposal = await proposeOnce({ ...ask, repair: repair.slice(0, 5000) })
+        } catch (err) {
+          if (!fallback) throw err
+          rawProposal = fallback.proposal as typeof rawProposal
+        }
+      }
 
       if (clientGone) return finish('CANCELLED')
       if (timedOut) {
@@ -457,6 +652,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       }
       const check = checkProposal(rawProposal, new Set(ask.objects.map((o) => o.id)))
       if (!check.ok) {
+        trace('error', `The answer broke a board rule: ${check.reason}\n${JSON.stringify(rawProposal, null, 2)}`)
         // The reason names a rule, never content.
         finish('INVALID_PROPOSAL', ` reason=${check.reason.replace(/\s+/g, '_')}`)
         return sendError(res, 'INVALID_PROPOSAL')
@@ -474,6 +670,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       let code: ErrorCode = 'PROVIDER'
       if (timedOut) code = 'TIMEOUT'
       else if (err instanceof BoardError && ErrorCodeSchema.safeParse(err.code).success) code = err.code
+      if (!(err instanceof BoardError)) trace('error', err instanceof Error ? (err.stack ?? err.message) : String(err))
       finish(code)
       sendError(res, code)
     } finally {
@@ -540,6 +737,11 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
       if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
       return handleAsk(req, res)
     }
+    if (pathname === '/api/live') {
+      if (req.method !== 'POST') return sendError(res, 'BAD_REQUEST', 405, { Allow: 'POST' })
+      return handleLive(req, res)
+    }
+    if (devOn && pathname === '/api/dev/events' && req.method === 'GET') return handleDevEvents(req, res)
     if (hooksOn && pathname === '/api/test/fixture' && req.method === 'POST') return handleTestFixture(req, res)
     if (hooksOn && pathname === '/api/test/stats' && req.method === 'GET') return sendJson(res, 200, { ...stats })
     if (pathname === '/api' || pathname.startsWith('/api/')) return sendError(res, 'BAD_REQUEST', 404)
@@ -571,6 +773,8 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
         server.once('error', reject)
         server.listen(port, HOST, () => {
           server.off('error', reject)
+          // Open the model connection now, so the first thing the person says is answered fast.
+          if (live && opts.live === undefined) void live.warm((kind, text) => devTrace(null, kind, text))
           const addr = server.address()
           const actual = typeof addr === 'object' && addr ? addr.port : port
           resolve({ port: actual, url: `http://${HOST}:${actual}` })
@@ -579,6 +783,7 @@ export function createServer(opts: ServerOptions = {}): BoardServer {
     },
     close() {
       return new Promise((resolve) => {
+        live?.close()
         server.close(() => resolve())
         server.closeAllConnections()
       })

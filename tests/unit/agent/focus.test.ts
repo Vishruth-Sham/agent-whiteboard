@@ -90,7 +90,8 @@ describe('resolveFocus', () => {
     expect(f.mode).toBe('text')
     expect(f.primaryIds).toEqual(['why'])
     expect(f.objectIds[0]).toBe('why')
-    expect([...f.objectIds].sort()).toEqual(['a', 'ab', 'b', 'why'])
+    // The previous answer is still on screen, so a typed follow-up carries it as context.
+    expect([...f.objectIds].sort()).toEqual(['a', 'ab', 'b', 'prev', 'why'])
     expect(f.recentIds).toEqual(['why'])
     expect(f.omittedSupportCount).toBe(0)
     // the crop shows the note and the connector it sits beside
@@ -105,7 +106,8 @@ describe('resolveFocus', () => {
     const f = focusOf(s.board)
     expect(f.mode).toBe('recent')
     expect(f.primaryIds).toEqual(['why'])
-    expect([...f.objectIds].sort()).toEqual(['a', 'ab', 'b', 'why'])
+    // The previous answer is still on screen, so a typed follow-up carries it as context.
+    expect([...f.objectIds].sort()).toEqual(['a', 'ab', 'b', 'prev', 'why'])
   })
   it('selecting a connector brings both endpoints; selecting an endpoint brings its connector and the far end', () => {
     const s = new Session()
@@ -135,11 +137,13 @@ describe('resolveFocus', () => {
     const far = new Session()
     far.agent([box('frame', -3000, -3000, 8000, 8000, { style: agentStyle() }), agentText('ans', 100, 500, 'the answer')])
     far.add([text('q', 100, 100, 'why?')])
-    expect(focusOf(far.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'ans'])
+    // Frame and text are one previous answer and part of it is on screen: the follow-up carries all of it.
+    expect(focusOf(far.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'frame', 'ans'])
     const close = new Session()
     close.agent([box('frame', -300, -300, 1000, 1200, { style: agentStyle() }), agentText('ans', 100, 500, 'the answer')])
     close.add([text('q', 100, 100, 'why?')])
-    expect(focusOf(close.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'ans'])
+    // Both are the previous, visible answer: carried as follow-up context.
+    expect(focusOf(close.board, { activeTextId: 'q' }).objectIds).toEqual(['q', 'frame', 'ans'])
     // with nothing else around, a frame whose stroke is within reach is still better than nothing
     const only = new Session()
     only.agent([box('frame', -300, -300, 1000, 1200, { style: agentStyle() })])

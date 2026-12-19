@@ -77,6 +77,8 @@ export type BuildInput = {
   startingPoint?: string
   previousSource?: ReadonlyMap<Id, string>
   signal?: AbortSignal
+  /** Spatial and conversational context: visible area, free space, earlier turns. */
+  extras?: Pick<AskRequest, 'view' | 'freeSpace' | 'conversation'>
 }
 
 /** Build the exact request that would be sent. Throws BoardError on budget or raster problems. */
@@ -115,6 +117,9 @@ export async function buildRequest(input: BuildInput): Promise<AskRequest> {
   }
   const note = input.startingPoint?.trim().slice(0, LIMITS.startingPointChars)
   if (note) req.startingPoint = note
+  if (input.extras?.view) req.view = roundRect(input.extras.view)
+  if (input.extras?.freeSpace?.length) req.freeSpace = input.extras.freeSpace.map(roundRect)
+  if (input.extras?.conversation?.length) req.conversation = input.extras.conversation
   const checked = AskRequestSchema.safeParse(req)
   if (!checked.success) throw new BoardError('BAD_REQUEST')
   return checked.data

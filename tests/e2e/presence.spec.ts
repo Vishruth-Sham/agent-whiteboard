@@ -195,7 +195,7 @@ test('C04 rewrite equation with keyboard while pointer is elsewhere', async ({ p
   const editor = page.locator('textarea.wb-editor')
   await expect(editor).toBeFocused()
   expect(await editor.inputValue()).toBe(eq.source)
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.type('0.5 \\times 8 + 0.5 \\times 4 = 6')
   await page.keyboard.press('Tab') // leaving the field commits
   await expect(editor).toHaveCount(0)

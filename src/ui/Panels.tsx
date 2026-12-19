@@ -41,7 +41,7 @@ export function InvokePanel() {
   const mode = status?.mode ?? 'unavailable'
   const label = status?.providerLabel ?? 'AI'
   const chip = mode === 'demo' ? 'Demo' : mode === 'live' ? 'Live' : 'Unavailable'
-  const phaseText = run.phase === 'requesting' ? `Asking ${label}` : PHASE[run.phase]
+  const phaseText = run.phase === 'requesting' ? `Asking ${label}` : status?.realtime && run.phase === 'placing' ? 'Drawing' : PHASE[run.phase]
   return (
     <div className="panel invoke">
       <button className={`chip ${mode}`} onClick={() => setState({ dialog: 'settings' })} aria-label={`Provider: ${chip}. Open settings`} data-testid="provider-chip">
@@ -155,5 +155,31 @@ export function NoticeBar() {
 export function Hint() {
   const empty = useEditor((s) => s.board.order.length === 0 && !s.editing && !s.preview && s.ready)
   if (!empty) return null
-  return <div className="hint" data-testid="hint">Draw or type anywhere. Press {MOD === '⌘' ? '⌘ Enter' : 'Ctrl Enter'} to ask.</div>
+  return <div className="hint" data-testid="hint">Draw or type anywhere. Press {MOD === '⌘' ? '⌘ Enter' : 'Ctrl Enter'} to ask, or hold M to speak.</div>
+}
+
+/** What the live collaborator says out loud, and what it heard: a quiet line, never a chat panel. */
+export function Say() {
+  const say = useEditor((s) => s.say)
+  const heard = useEditor((s) => s.heard)
+  const listening = useEditor((s) => s.listening)
+  const label = useEditor((s) => s.status?.providerLabel ?? 'AI')
+  if (listening !== null || (!say && !heard)) return null
+  return (
+    <div className={`listening say${say ? '' : ' heard'}`} data-testid="say" role="status">
+      <span className="say-who">{say ? label : 'You'}</span>
+      <span className="say-text">{say ?? heard}</span>
+    </div>
+  )
+}
+
+export function Listening() {
+  const text = useEditor((s) => s.listening)
+  if (text === null) return null
+  return (
+    <div className="listening" data-testid="listening" role="status">
+      <span className="listening-dot" aria-hidden="true" />
+      <span className="listening-text">{text || 'Listening… release M to ask'}</span>
+    </div>
+  )
 }
