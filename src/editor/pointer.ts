@@ -7,6 +7,7 @@ import * as cmd from '../board/commands.ts'
 import { arrowPoints, boundsOf, dist, hitTest, intersects, normRect, pad, projectOnPolyline, simplify, toWorld, zoomAt } from '../board/geometry.ts'
 import { newId, type Board, type Endpoint, type Id, type Point, type Rect } from '../board/types.ts'
 import { commit, commitEditing, env, select, startEditItem, startTextAt } from './actions.ts'
+import { recognize } from './recognize.ts'
 import { getState, setState, type Preview } from './store.ts'
 
 type Gesture =
@@ -98,6 +99,37 @@ function snapEndpoint(board: Board, world: Point, tol: number, exclude?: Id): { 
   return { ep: { type: 'bound', itemId: target.id, side: 'auto' }, id: target.id }
 }
 
+/**
+ * The shape pen: commit the clean shape a rough stroke was meant to be. Boxes and ellipses become
+ * real shapes, so arrows (drawn or recognized) bind to them; an arrow's ends attach to whatever
+ * they were drawn on. Returns false when the stroke is not a shape, so it stays ink.
+ */
+function commitShape(board: Board, points: Point[], zoom: number, tol: number): boolean {
+  const r = recognize(points, zoom)
+  const id = newId('i')
+  const style = cmd.userStyle()
+  switch (r.type) {
+    case 'rect':
+    case 'ellipse':
+      return !!commit(cmd.create([{ id, kind: r.type, box: r.box, style }]), { label: r.type === 'rect' ? 'Add rectangle' : 'Add ellipse' })
+    case 'diamond': {
+      const { x, y, w, h } = r.box
+      const pts = [{ x: x + w / 2, y }, { x: x + w, y: y + h / 2 }, { x: x + w / 2, y: y + h }, { x, y: y + h / 2 }, { x: x + w / 2, y }]
+      return !!commit(cmd.create([{ id, kind: 'ink', points: pts, style }]), { label: 'Add diamond' })
+    }
+    case 'line':
+      return !!commit(cmd.create([{ id, kind: 'ink', points: [r.from, r.to], style }]), { label: 'Add line' })
+    case 'arrow': {
+      const from = snapEndpoint(board, r.from, tol)
+      const to = snapEndpoint(board, r.to, tol, from.id ?? undefined)
+      if (from.id && from.id === to.id) return false
+      return !!commit(cmd.create([{ id, kind: 'arrow', from: from.ep, to: to.ep, bends: [], style }]), { label: 'Add arrow' })
+    }
+    default:
+      return false
+  }
+}
+
 function resizeBox(start: Rect, h: Handle, dx: number, dy: number, keepAspect: boolean): Rect {
   let { x, y, w, h: hh } = start
   if (h === 'e') return { x, y, w: Math.max(40, w + dx), h: hh }
@@ -154,6 +186,7 @@ export function onPointerDown(e: PointerEvent, el: HTMLElement): void {
   if (e.button === 1 || s.spaceHeld || (e.pointerType === 'touch' && s.tool === 'select')) return begin({ kind: 'panning', last: p })
   switch (s.tool) {
     case 'pen':
+    case 'shape':
       begin({ kind: 'inking', points: [world] })
       return setPreview({ kind: 'ink', points: [world] })
     case 'rect':
@@ -282,6 +315,7 @@ export function onPointerUp(e: PointerEvent, el: HTMLElement): void {
       return select(cmd.withGroups(s.board, [g.hit]), true)
     }
     case 'inking': {
+      if (s.tool === 'shape' && commitShape(s.board, g.points, s.camera.zoom, tol)) return
       const pts = simplify(g.points, 0.75 / s.camera.zoom)
       commit(cmd.create([{ id: newId('i'), kind: 'ink', points: pts, style: cmd.userStyle() }]), { label: 'Draw' })
       return

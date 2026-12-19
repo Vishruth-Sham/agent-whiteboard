@@ -4,6 +4,7 @@
  * Inputs are validated numbers and colours; no user text reaches this file.
  */
 import { ink, tint } from './theme.ts'
+import { freehandPath, getLook, straightCorners, sketchArrow, sketchEllipse, sketchPolyline, sketchRect } from './sketch.ts'
 import { arrowPoints, type Measurer } from '../board/geometry.ts'
 import type { ArrowItem, Board, Item, Point } from '../board/types.ts'
 
@@ -41,6 +42,7 @@ export function arrowHead(pts: Point[], size: number): string {
 
 export function arrowSvg(a: ArrowItem, pts: Point[]): string {
   const sw = a.style.strokeWidth
+  if (getLook() === 'sketch') return sketchArrow(a.id, pts, a.head === 'none' ? null : arrowHead(pts, 7 + sw * 2.2), { stroke: ink(a.style.ink), width: sw, dash: !!a.dash })
   const common = `fill="none" stroke="${ink(a.style.ink)}" stroke-width="${n(sw)}" stroke-linecap="round" stroke-linejoin="round"`
   const line = `<path d="${polyPath(pts)}" ${common}${a.dash ? ` stroke-dasharray="${n(sw * 3.5)} ${n(sw * 3)}"` : ''}/>`
   const head = a.head === 'none' ? '' : `<path d="${arrowHead(pts, 7 + sw * 2.2)}" ${common}/>`
@@ -50,6 +52,31 @@ export function arrowSvg(a: ArrowItem, pts: Point[]): string {
 export function itemSvg(it: Item, board: Board, m: Measurer): string {
   const s = it.style
   const stroke = `stroke="${ink(s.ink)}" stroke-width="${n(s.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"`
+  if (getLook() === 'sketch') {
+    const paint = { stroke: ink(s.ink), width: s.strokeWidth, ...(s.fill ? { fill: tint(s.fill) } : {}) }
+    switch (it.kind) {
+      case 'rect':
+        return sketchRect(it.id, it.box, paint)
+      case 'ellipse':
+        return sketchEllipse(it.id, it.box, paint)
+      case 'ink': {
+        const pts = it.points
+        // The person's own pen: a marker stroke whose width follows the hand.
+        if (it.createdBy === 'human' && !s.fill && pts.length > 6) {
+          const d = freehandPath(pts, s.strokeWidth)
+          if (d) return `<path d="${d}" fill="${ink(s.ink)}" stroke="none"/>`
+        }
+        // Straight-edged marks (table rules, a roof, a diamond) get the same hand as the boxes.
+        const corners = it.createdBy === 'agent' || pts.length <= 6 ? straightCorners(pts) : null
+        if (corners) {
+          const first = corners[0]!, last = corners[corners.length - 1]!
+          const closed = corners.length > 3 && Math.hypot(first.x - last.x, first.y - last.y) < 1
+          return sketchPolyline(it.id, closed ? corners.slice(0, -1) : corners, { ...paint, roughness: 0.8 }, closed)
+        }
+        break
+      }
+    }
+  }
   switch (it.kind) {
     case 'ink':
       return `<path d="${inkPath(it.points)}" fill="${s.fill ? tint(s.fill) : 'none'}" ${stroke}/>`

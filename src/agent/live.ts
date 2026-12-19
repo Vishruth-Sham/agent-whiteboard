@@ -12,7 +12,8 @@ import { COLLABORATORS, LIVE_LIMITS, LiveOpSchema, LiveRequestSchema, type Colla
 import { partialPolylines } from '../../shared/svgPoints.ts'
 import { INK } from './drawing.ts'
 import { translateItem, type Change, type Tx } from '../board/commands.ts'
-import { boundsOf, intersects, pad, rectDistance, simplify, toWorld, union } from '../board/geometry.ts'
+import { boundsOf, fitRect, intersects, pad, rectDistance, simplify, toWorld, union, type Camera } from '../board/geometry.ts'
+import { expandGraph } from './graph.ts'
 import { AGENT, newId, type Board, type Id, type Point, type Rect } from '../board/types.ts'
 import { commit, editingRect, env } from '../editor/actions.ts'
 import { tidy } from './tidy.ts'
@@ -21,6 +22,9 @@ import { renderCrop } from '../render/crop.ts'
 import { recentHumanEdits } from './focus.ts'
 import { findPlacement, freeRegions, isFree, placeAt } from './layout.ts'
 import { applyOp, boxOf, type LiveCtx } from './liveOps.ts'
+
+/** A graph is expanded into box and arrow operations, then the frame from before it comes back. */
+type QueueOp = LiveOp | { op: 'restore'; origin: Point | null }
 
 type Run = {
   runId: Id
@@ -31,7 +35,9 @@ type Run = {
   capturedRev: number
   ctx: LiveCtx
   anchorId: Id | null
-  queue: LiveOp[]
+  queue: QueueOp[]
+  /** The camera as the turn last left it. Once the person moves it, the turn stops steering the view. */
+  cam: Camera | null
   deferred: Extract<LiveOp, { op: 'arrow' }>[]
   pumping: boolean
   streamEnded: boolean
@@ -235,6 +241,45 @@ function placeFrame(r: Run, op: Extract<LiveOp, { op: 'frame' }>): void {
   const wish = op.x !== undefined && op.y !== undefined ? { x: op.x, y: op.y } : anchorId ? null : { x: view.x + (view.w - op.w) / 2, y: view.y + (view.h - op.h) / 2 }
   const spot = (wish ? placeAt(size, wish, input) : null) ?? findPlacement(size, input)
   r.ctx.origin = { x: round(spot.origin.x), y: round(spot.origin.y) }
+  follow(r, { x: r.ctx.origin.x, y: r.ctx.origin.y, w: op.w, h: op.h })
+}
+
+let glide = 0
+/**
+ * Bring a rectangle into view the way a person steps back from the board: a short glide, never
+ * zooming in, and only while the person has not moved the view themselves during this turn.
+ */
+function follow(r: Run, rect: Rect): void {
+  const s = getState()
+  if (r.cam !== s.camera) return
+  const view = viewportWorld(s)
+  const inside = rect.x >= view.x && rect.y >= view.y && rect.x + rect.w <= view.x + view.w && rect.y + rect.h <= view.y + view.h
+  if (inside) return
+  const target = fitRect(union([pad(view, -Math.min(view.w, view.h) * 0.05), rect])!, s.viewport, 48, s.camera.zoom)
+  if (target.zoom < 0.35) return
+  const from = s.camera
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const t0 = performance.now()
+  const id = ++glide
+  const step = () => {
+    if (id !== glide || r.cam !== getState().camera || !mine(r)) return
+    const k = reduce ? 1 : Math.min(1, (performance.now() - t0) / 420)
+    const e = 1 - (1 - k) ** 3
+    const cam = { zoom: from.zoom + (target.zoom - from.zoom) * e, pan: { x: from.pan.x + (target.pan.x - from.pan.x) * e, y: from.pan.y + (target.pan.y - from.pan.y) * e } }
+    setState({ camera: cam })
+    r.cam = getState().camera
+    if (k < 1) requestAnimationFrame(step)
+  }
+  step()
+}
+
+/** A graph: lay it out, give it a frame of its own, and queue its boxes and arrows to be drawn in order. */
+function startGraph(r: Run, op: Extract<LiveOp, { op: 'graph' }>): void {
+  const before = r.ctx.origin
+  const { size, ops } = expandGraph(op, env.measurer)
+  const ox = before?.x ?? 0, oy = before?.y ?? 0
+  placeFrame(r, { op: 'frame', w: size.w, h: size.h, ...(op.x !== undefined && op.y !== undefined ? { x: op.x + ox, y: op.y + oy } : {}) })
+  r.queue.unshift(...ops, { op: 'restore', origin: before })
 }
 
 /**
@@ -277,7 +322,7 @@ function showPartial(r: Run, p: PartialStroke): void {
 }
 
 /** Returns true when the mark was already watched being drawn, so no pause is needed after it. */
-function apply(r: Run, op: LiveOp, final = false): boolean {
+function apply(r: Run, op: QueueOp, final = false): boolean {
   const watched = r.ghostShown && op.op === 'svg'
   if (r.ghostShown) {
     r.ghostShown = false
@@ -285,6 +330,15 @@ function apply(r: Run, op: LiveOp, final = false): boolean {
   }
   if (op.op === 'say') { say(r, op.text); return false }
   if (op.op === 'frame') { placeFrame(r, op); return true }
+  if (op.op === 'restore') { r.ctx.origin = op.origin; return true }
+  if (op.op === 'graph') { startGraph(r, op); return true }
+  if (op.op === 'look') {
+    const ox = r.ctx.origin?.x ?? 0, oy = r.ctx.origin?.y ?? 0
+    follow(r, { x: op.x + ox, y: op.y + oy, w: op.w, h: op.h })
+    return true
+  }
+  // Small text is unreadable on a zoomed-out view (Excalidraw's MCP has the same rule).
+  if (op.op === 'text' && op.size === 'small' && getState().camera.zoom < 0.75) op = { ...op, size: 'normal' }
   const before = getState().board
   const res = applyOp(op, before, r.ctx, env.measurer)
   if (res.kind === 'defer') {
@@ -302,6 +356,7 @@ function apply(r: Run, op: LiveOp, final = false): boolean {
   const shown = [...res.created, ...res.touched].filter((id) => after.board.items[id])
   if (!watched) markFresh(res.created)
   const b = union(shown.map((id) => boundsOf(after.board.items[id]!, after.board, env.measurer)))
+  if (b && !r.ctx.origin) follow(r, pad(b, 24))
   if (b) setState({ presence: { actorId: AGENT, worldPoint: { x: b.x + b.w + 4 / after.camera.zoom, y: b.y + b.h + 2 / after.camera.zoom }, phase: 'drawing', runId: r.runId, label: r.label, ...(shown[0] ? { targetId: shown[0] } : {}) } })
   return watched
 }
@@ -416,7 +471,7 @@ export async function liveAsk(opts: { said: string; saidItemId?: Id | null; voic
   if (!names) namesByBoard.set(s.board.id, (names = new Map()))
   const r: Run = {
     runId: newId('r'), boardId: s.board.id, abort: new AbortController(), label, voice: !!opts.voice, capturedRev: s.board.revision,
-    ctx: { names, origin: null }, anchorId: null, queue: [], deferred: [], pumping: false, streamEnded: false, lastTx: null, added: [], touched: [], ops: 0,
+    ctx: { names, origin: null }, anchorId: null, queue: [], cam: s.camera, deferred: [], pumping: false, streamEnded: false, lastTx: null, added: [], touched: [], ops: 0,
     startedAt: performance.now(), firstAt: null, ghostShown: false,
   }
   run = r

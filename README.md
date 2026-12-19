@@ -220,6 +220,15 @@ Also in the box:
   you · Text unchanged.* Stamps survive moving, rewriting, duplicating, undo, reload and export.
 - **A real editor.** Freehand ink, text with `**bold**`, `` `code` `` and `$TeX$`, rectangles,
   ellipses, bound arrows, grouping, duplicate, marquee, resize, infinite pan and zoom.
+- **Hand-drawn by default.** Shapes and arrows are drawn with [roughjs](https://roughjs.com/), each
+  with a wobble seeded from its id so it never shimmers while redrawn, and your pen becomes a marker
+  stroke through [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The menu has
+  *Clean lines* to switch back. The shape pen (`S`) snaps a rough box, circle, diamond, line or
+  arrow to a clean one, with arrows attached to what they touch; it uses a port of Excalidraw's
+  shape recognizer (MIT).
+- **Laid-out diagrams.** For flowcharts, trees and state machines the collaborator sends a `graph`
+  of nodes and edges and [dagre](https://github.com/dagrejs/dagre) lays it out, drawn box by box.
+  The view glides to follow what it draws when that is off screen, unless you moved it yourself.
 - **Local first.** Autosave to IndexedDB, JSON export/import validated before it touches your board.
 
 ### Try the Demo walkthrough

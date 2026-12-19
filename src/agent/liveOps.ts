@@ -117,7 +117,7 @@ function tableDrafts(op: Extract<LiveOp, { op: 'table' }>, ox: number, oy: numbe
   return drafts
 }
 
-export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' }>, board: Board, ctx: LiveCtx, m: Measurer): OpResult {
+export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' | 'graph' | 'look' }>, board: Board, ctx: LiveCtx, m: Measurer): OpResult {
   const ox = ctx.origin?.x ?? 0, oy = ctx.origin?.y ?? 0
   const made = (drafts: ItemDraft[], name?: string): OpResult => {
     if (!drafts.length) return { kind: 'skip', why: 'nothing to draw' }
@@ -163,7 +163,7 @@ export function applyOp(op: Exclude<LiveOp, { op: 'say' | 'frame' }>, board: Boa
       if (!from || !to) return { kind: 'skip', why: 'an arrow cannot attach to an arrow' }
       if (from.type === 'bound' && to.type === 'bound' && from.itemId === to.itemId) return { kind: 'skip', why: 'arrow from an object to itself' }
       return made([{
-        id: newId('i'), kind: 'arrow', from, to, bends: [], style: { ink: INK[op.color ?? 'blue'], strokeWidth: 1.8 },
+        id: newId('i'), kind: 'arrow', from, to, bends: (op.via ?? []).map(([x, y]) => ({ x: x + ox, y: y + oy })), style: { ink: INK[op.color ?? 'blue'], strokeWidth: 1.8 },
         ...(op.head === 'none' ? { head: 'none' as const } : {}), ...(op.dashed ? { dash: true } : {}), ...(op.label?.trim() ? { label: op.label.trim() } : {}),
       }], op.id)
     }

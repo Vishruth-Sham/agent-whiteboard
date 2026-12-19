@@ -6,7 +6,7 @@ import { emptyHistory, type History } from '../board/history.ts'
 import { emptyBoard, type ActorId, type Board, type Endpoint, type Id, type Point, type Rect } from '../board/types.ts'
 import type { SaveState } from '../storage/db.ts'
 
-export type Tool = 'select' | 'pen' | 'text' | 'rect' | 'ellipse' | 'arrow'
+export type Tool = 'select' | 'pen' | 'shape' | 'text' | 'rect' | 'ellipse' | 'arrow'
 export type RunPhase = 'idle' | 'preparing' | 'requesting' | 'validating' | 'placing' | 'done' | 'stopped'
 
 export type Preview =

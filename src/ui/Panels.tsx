@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cancelRun, invoke, showResult } from '../agent/run.ts'
 import { getCollaborator, setCollaborator } from '../agent/live.ts'
 import { getTheme, setTheme } from '../render/theme.ts'
+import { getLook, setLook } from '../render/sketch.ts'
 import type { Collaborator } from '../../shared/live.ts'
 import * as a from '../editor/actions.ts'
 import { notify, setState, useEditor, type NoticeAction, type Tool } from '../editor/store.ts'
@@ -16,6 +17,7 @@ const I = ({ children }: { children: ReactNode }) => (
 const TOOLS: Array<{ tool: Tool; name: string; key: string; icon: ReactNode }> = [
   { tool: 'select', name: 'Select', key: 'V', icon: <I><path d="M4 3l4.6 13 2-5.3 5.4-2z" /></I> },
   { tool: 'pen', name: 'Draw', key: 'P', icon: <I><path d="M3 17l1-4L14 3l3 3L7 16z" /><path d="M12.5 4.5l3 3" /></I> },
+  { tool: 'shape', name: 'Shape pen: rough strokes snap to boxes, circles, diamonds and arrows', key: 'S', icon: <I><path d="M3.5 9.5c0-3 2-5 5.2-5s5.3 1.6 5.3 4.6" /><rect x="9" y="10" width="7.5" height="6" rx="1" /><path d="M3 14l2.5 2.5L9 12" /></I> },
   { tool: 'text', name: 'Text', key: 'T', icon: <I><path d="M4 5V4h12v1M10 4v12M8 16h4" /></I> },
   { tool: 'rect', name: 'Rectangle', key: 'R', icon: <I><rect x="3.5" y="5" width="13" height="10" rx="1.5" /></I> },
   { tool: 'ellipse', name: 'Ellipse', key: 'O', icon: <I><ellipse cx="10" cy="10" rx="6.8" ry="5.2" /></I> },
@@ -126,6 +128,7 @@ export function DocMenu() {
           {item('Rename…', () => { const t = window.prompt('Board title', title); if (t !== null) a.renameBoard(t) })}
           {item('New board', () => void a.newBoard())}
           {item(getTheme() === 'dark' ? 'Light board' : 'Dark board', () => setTheme(getTheme() === 'dark' ? 'light' : 'dark'))}
+          {item(getLook() === 'sketch' ? 'Clean lines' : 'Hand-drawn lines', () => setLook(getLook() === 'sketch' ? 'clean' : 'sketch'))}
           <hr />
           {item('Undo', a.undoAction, { disabled: !canUndo, hint: `${MOD} Z` })}
           {item('Redo', a.redoAction, { disabled: !canRedo, hint: `${MOD} ⇧ Z` })}

@@ -6,7 +6,7 @@ import { applyEdit } from '../../../src/board/commands.ts'
 import { AGENT, emptyBoard, type Board } from '../../../src/board/types.ts'
 import { M } from '../helpers.ts'
 
-type DrawOp = Exclude<LiveOp, { op: 'say' | 'frame' }>
+type DrawOp = Exclude<LiveOp, { op: 'say' | 'frame' | 'graph' | 'look' }>
 function run(board: Board, ctx: LiveCtx, op: DrawOp): { board: Board; res: OpResult } {
   const res = applyOp(op, board, ctx, M)
   if (res.kind !== 'changes') return { board, res }

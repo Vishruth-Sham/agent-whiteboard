@@ -6,7 +6,7 @@ import { getState, setState, type Tool } from './store.ts'
 import { toggleDevPanel } from '../ui/DevPanel.tsx'
 import { TALK_KEY, isListening, startListening, stopListening } from './voice.ts'
 
-const TOOLS: Record<string, Tool> = { v: 'select', p: 'pen', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow' }
+const TOOLS: Record<string, Tool> = { v: 'select', p: 'pen', s: 'shape', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow' }
 
 export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null

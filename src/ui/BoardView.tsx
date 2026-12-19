@@ -11,6 +11,7 @@ import { invoke, showResult } from '../agent/run.ts'
 import { textClass, textInnerHtml } from '../render/measure.ts'
 import { FONT_STACK } from '../render/styles.ts'
 import { arrowSvg, inkPath, itemSvg } from '../render/svg.ts'
+import { freehandPath, getLook } from '../render/sketch.ts'
 import { describeSelection } from './provenance.ts'
 
 const svgCache = new WeakMap<Item, string>()
@@ -287,7 +288,10 @@ export function BoardView() {
     }
   }
   let ghost = ''
-  if (preview?.kind === 'ink') ghost = `<path d="${inkPath(preview.points)}" fill="none" stroke="#23282D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  if (preview?.kind === 'ink') {
+    const d = getLook() === 'sketch' && preview.points.length > 1 ? freehandPath(preview.points, 2.2, false) : ''
+    ghost = d ? `<path d="${d}" fill="${ink('#23282D')}" stroke="none"/>` : `<path d="${inkPath(preview.points)}" fill="none" stroke="${ink('#23282D')}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  }
   else if (preview?.kind === 'shape') {
     const b = preview.box
     ghost = preview.shape === 'rect'

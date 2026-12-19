@@ -60,7 +60,9 @@ export function layoutDefects(layout) {
   return out.filter((d) => { const k = d.type + d.detail; if (seen.has(k)) return false; seen.add(k); return true })
 }
 
-const count = (ops, kind) => ops.filter((o) => o.op === kind).length
+/** A graph op draws one box per node and one arrow per edge: count them as such. */
+const flat = (ops) => ops.flatMap((o) => (o.op === 'graph' ? [...(o.nodes ?? []).map(() => ({ op: 'box' })), ...(o.edges ?? []).map((e) => ({ op: 'arrow', label: e.label }))] : [o]))
+const count = (ops, kind) => flat(ops).filter((o) => o.op === kind).length
 
 /** Did it do the kind of thing that was asked? Returns the list of failed expectations. */
 export function expectationFailures(c, run) {
