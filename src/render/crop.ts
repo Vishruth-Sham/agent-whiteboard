@@ -16,6 +16,7 @@ import { itemSvg } from './svg.ts'
 import { escapeHtml } from './textHtml.ts'
 
 const katexFonts = import.meta.glob('../../node_modules/katex/dist/fonts/*.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>
+const handFonts = import.meta.glob('../../node_modules/@fontsource/kalam/files/kalam-latin-{400,700}-normal.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>
 const sansFonts = import.meta.glob('../../node_modules/@fontsource-variable/source-sans-3/files/source-sans-3-{latin,greek}-wght-normal.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>
 
 async function dataUri(url: string): Promise<string> {
@@ -33,6 +34,10 @@ export function getEmbeddedCss(): Promise<string> {
     for (const [path, url] of Object.entries(sansFonts)) {
       const range = path.includes('greek') ? 'U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF' : 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'
       faces.push(`@font-face{font-family:'Source Sans 3 Variable';font-style:normal;font-weight:200 900;src:url(${await dataUri(url)}) format('woff2-variations');unicode-range:${range}}`)
+    }
+    for (const [path, url] of Object.entries(handFonts)) {
+      const weight = path.includes('-700-') ? 700 : 400
+      faces.push(`@font-face{font-family:'Kalam';font-style:normal;font-weight:${weight};src:url(${await dataUri(url)}) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}`)
     }
     for (const [path, url] of Object.entries(katexFonts)) {
       const m = /(KaTeX_[A-Za-z0-9]+)-(Regular|Bold|Italic|BoldItalic)\.woff2$/.exec(path)

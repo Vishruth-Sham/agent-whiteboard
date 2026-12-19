@@ -1,4 +1,7 @@
 import '@fontsource-variable/source-sans-3/wght.css'
+// Board text is written in a marker hand, so the whiteboard reads as drawn rather than typed.
+import '@fontsource/kalam/400.css'
+import '@fontsource/kalam/700.css'
 import 'katex/dist/katex.min.css'
 import './ui/app.css'
 import { StrictMode } from 'react'
