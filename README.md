@@ -405,3 +405,7 @@ More: the build brief is [`docs/BRIEF.md`](docs/BRIEF.md), milestone status is i
 ## License
 
 [MIT](LICENSE). The shape recognizer and handwriting font come from Excalidraw; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+Built by [Vishruth Shambhat](https://vshamb.dev). More about this one [on my site](https://vshamb.dev/projects/agent-whiteboard).
