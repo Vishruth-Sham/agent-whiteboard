@@ -401,3 +401,7 @@ Browser tests need Chromium for Playwright 1.63 (`npx playwright install chromiu
 
 More: the build brief is [`docs/BRIEF.md`](docs/BRIEF.md), milestone status is in
 [`PROGRESS.md`](PROGRESS.md), and [`VERIFICATION.md`](VERIFICATION.md) records what the original build verified, before the live collaborator existed.
+
+## License
+
+[MIT](LICENSE). The shape recognizer and handwriting font come from Excalidraw; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
